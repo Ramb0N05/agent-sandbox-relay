@@ -1,0 +1,29 @@
+# Relay stack only (the worker VM is provisioned on the libvirt host, not via compose).
+# Builds from this repository. Traefik labels are provided as comments — enable them
+# on your Traefik instance to get TLS + the public hostname.
+services:
+  agent-sandbox-relay:
+    build: https://github.com/Ramb0N05/agent-sandbox-relay.git
+    # Traefik labels (comments only, enable as needed):
+    # labels:
+    #   - "traefik.enable=true"
+    #   - "traefik.http.routers.relay.rule=Host(`relay.example.com`)"
+    #   - "traefik.http.routers.relay.entrypoints=websecure"
+    #   - "traefik.http.routers.relay.tls=true"
+    #   - "traefik.http.services.relay.loadbalancer.server.port=8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      # No legacy token: set a real admin password. Create worker/submitter tokens in the admin UI (/admin).
+      AGENT_SANDBOX_ADMIN_PASSWORD: "change-me"
+      AGENT_SANDBOX_RELAY_DATA: /data
+    volumes:
+      - relay-data:/data
+    networks:
+      - traefik
+volumes:
+  relay-data:
+networks:
+  traefik:
+    external: true

@@ -1,0 +1,45 @@
+# Per-part releases after green CI on main. Tag relay-v<VERSION> / worker-v<VERSION>
+# from each part's VERSION file; versions containing '-' are marked pre-release.
+# One zip artifact per release with only the install/run files of that part.
+# An identical version overwrites its own tag/release.
+name: release
+on:
+  workflow_run:
+    workflows: ["tests-relay", "tests-worker"]
+    types: [completed]
+jobs:
+  release:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: build artifacts (zip per part, install/run files only)
+        run: |
+          set -e
+          RV="$(cat relay/relay/VERSION)"; WV="$(cat worker/VERSION)"
+          echo "relay=$RV worker=$WV"
+          rm -rf dist && mkdir dist
+          (cd relay && zip -qr ../dist/relay-v$RV.zip Dockerfile agent_sandbox_relay.py relay -x '*__pycache__*')
+          cp docker-compose.yml dist/
+          (cd relay && zip -q ../dist/relay-v$RV.zip ../docker-compose.yml 2>/dev/null) || (cd dist && zip -q relay-v$RV.zip docker-compose.yml)
+          (cd worker && zip -qr ../dist/worker-vWV.zip files vm cloud-init VERSION -x '*__pycache__*')
+          ls -la dist
+      - name: tag + release per part (same version overwrites; '-' => prerelease)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          git config user.email "actions@github.com"
+          git config user.name "github-actions"
+          for part in relay worker; do
+            if [ "$part" = "relay" ]; then V="$(cat relay/relay/VERSION)"; else V="$(cat worker/VERSION)"; fi
+            TAG="$part-v$V"
+            PRE=""
+            case "$V" in *-*) PRE="--prerelease" ;; esac
+            git tag --force "$TAG" HEAD
+            git push origin "$TAG" --force-with-lease
+            gh release delete "$TAG" --yes 2>/dev/null || true
+            gh release create "$TAG" $PRE --title "$TAG" --notes "auto-release after green CI on main @ ${{ github.sha }}" dist/$TAG.zip
+          done

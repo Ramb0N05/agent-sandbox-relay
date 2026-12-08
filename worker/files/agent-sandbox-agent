@@ -1,0 +1,684 @@
+#!/usr/bin/env python3
+# transport option E: pull agent against the job queue (docker service agent-sandbox-relay) on the Hetzner server (section 10.5)
+# 11th round: persistent HTTP connection (no curl process per call), no idle sleep
+# (the /jobs/next long poll blocks server-side; sleep only on errors).
+# install target in the VM: /usr/local/bin/agent-sandbox-agent, owner worker:worker, 0700
+# (normally provisioned via cloud-init, see cloud-init/sandbox-worker-user-data.yaml)
+import http.client
+import json
+import os
+import ssl
+import subprocess
+import sys
+import time
+from urllib.parse import urlsplit
+
+# worker token: file before constant (vmadmin writes /home/worker/.config/agent-sandbox/worker-token,
+# then systemctl restart agent-sandbox-agent - the token is only read at startup).
+# 21st round: same pattern for the relay endpoint (vmadmin POST endpoint, --domain
+# in vm-install.sh optional; without file/parameter the placeholder stays).
+TOKEN_FILE = os.environ.get(
+    "AGENT_SANDBOX_TOKEN_FILE",
+    "/home/worker/.config/agent-sandbox/worker-token",
+)
+ENDPOINT_FILE = os.environ.get(
+    "AGENT_SANDBOX_ENDPOINT_FILE",
+    "/home/worker/.config/agent-sandbox/endpoint",
+)
+
+
+def _load_token():
+    try:
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            t = f.read().strip()
+        if t:
+            return t
+    except OSError:
+        pass
+    return "<agent-sandbox-relay-worker-token>"
+
+
+def _load_endpoint():
+    try:
+        with open(ENDPOINT_FILE, encoding="utf-8") as f:
+            e = f.read().strip()
+        if e:
+            return e
+    except OSError:
+        pass
+    return "https://<agent-sandbox-relay-domain>"
+
+
+TOKEN = _load_token()
+ENDPOINT = _load_endpoint()
+HISTORY_FILE = os.path.join(os.path.dirname(ENDPOINT_FILE), "history.jsonl")
+HISTORY_MAX = 500  # Zeilen; aelteste werden abgeschnitten
+POLL_TIMEOUT = 310  # client cap just above the server-side long poll (300 s)
+CMAX = 900  # execution cap per job (seconds)
+# 51st round: Control-Kanal (queue-unabhaengig) + Metrik-Ring + Agent-Status-Datei
+METRICS_FILE = os.path.join(os.path.dirname(ENDPOINT_FILE), "metrics.jsonl")
+METRICS_MAX = 1440          # 2 h bei Sample alle 5 s
+METRICS_INTERVAL = 5
+STATE_FILE = os.path.join(os.path.dirname(ENDPOINT_FILE), "agent-state.json")
+HISTORY_OUTMAX = 16 * 1024  # Output-Deckel pro History-Eintrag (vmadmin-Detail)
+CURRENT_JOB = {"jid": None, "proc": None}  # laufender Job fuer killjob (Control-Frame)
+# 54th round: Version-Handshake (in jedem Result an den Relay), Heartbeat, Partial
+VERSION_FILE_AGENT = "/etc/vmadmin.version"
+HEARTBEAT_S = 30           # Lease-Heartbeat-Intervall
+PARTIAL_S = 10             # Partial-Result-Intervall
+
+
+def agent_version():
+    try:
+        with open(VERSION_FILE_AGENT, encoding="utf-8") as f:
+            v = f.read().strip()
+        if v:
+            return v
+    except OSError:
+        pass
+    return "dev"
+OUTMAX = 8 * 1024 * 1024  # output cap 8 MiB (section 10.7)
+FILEMAX = 8 * 1024 * 1024  # raw size per file in the file store (section 10.8)
+
+
+class Relay:
+    # persistent connection: http.client handles keep-alive, reconnect with one retry
+    def __init__(self, endpoint, token, timeout=POLL_TIMEOUT):
+        u = urlsplit(endpoint)
+        self.host = u.hostname
+        self.port = u.port or (443 if u.scheme == "https" else 80)
+        self.scheme = u.scheme
+        self.path = u.path.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+        self.ctx = ssl.create_default_context() if u.scheme == "https" else None
+        self.conn = None
+
+    def _connect(self):
+        if self.scheme == "https":
+            self.conn = http.client.HTTPSConnection(self.host, self.port, timeout=self.timeout, context=self.ctx)
+        else:
+            self.conn = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
+
+    def _request(self, method, path, body=None, headers=None, retry=True):
+        # one attempt over the existing connection; reconnect once on a connection error
+        if self.conn is None:
+            self._connect()
+        h = {"Authorization": "Bearer " + self.token, "User-Agent": "agent-sandbox-agent"}
+        if headers:
+            h.update(headers)
+        try:
+            self.conn.request(method, self.path + path, body=body, headers=h)
+            resp = self.conn.getresponse()
+            data = resp.read()
+            return resp.status, data
+        except (http.client.HTTPException, OSError):
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+            self.conn = None
+            if retry:
+                return self._request(method, path, body=body, headers=headers, retry=False)
+            raise
+
+    def next_job(self):
+        # {"id": ..., "cmd": ...} or None on 204 (long poll blocks server-side)
+        status, data = self._request("GET", "/jobs/next")
+        if status == 204:
+            return None
+        if status != 200:
+            raise RuntimeError("jobs/next: HTTP %d" % status)
+        j = json.loads(data.decode("utf-8"))
+        if not isinstance(j, dict) or not j.get("id") or not j.get("cmd"):
+            return None
+        return j
+
+    def next_ctrl(self):
+        # 54th round: EIGENE zweite Long-Poll-Verbindung nur fuer Control-Frames
+        # (entkoppelt von der Job-Queue); 204 -> None
+        status, data = self._request("GET", "/worker/ctrl/next")
+        if status == 204:
+            return None
+        if status != 200:
+            raise RuntimeError("ctrl/next: HTTP %d" % status)
+        m = json.loads(data.decode("utf-8"))
+        return m.get("control") if isinstance(m, dict) else None
+
+    def heartbeat(self, jid):
+        # 54th round: Lease verlaengern
+        body = json.dumps({"version": agent_version()}).encode("utf-8")
+        return self._request("POST", "/jobs/%s/heartbeat" % jid, body=body,
+                             headers={"Content-Type": "application/json"})
+
+    def post_partial(self, jid, output):
+        # 54th round: partial-Result (Server appended, SSE-Event)
+        body = json.dumps({"id": jid, "partial": True, "output": output, "version": agent_version()}).encode("utf-8")
+        return self._request("POST", "/jobs/%s/result" % jid, body=body,
+                             headers={"Content-Type": "application/json"})
+
+    def post_ctrl(self, cid, ok, result, error):
+        # 51st round: Ergebnis eines Control-Frames an den Relay-Steuerkanal
+        body = json.dumps({"ok": ok, "result": result, "error": error}).encode("utf-8")
+        return self._request("POST", "/worker/ctrl/%s" % cid, body=body,
+                             headers={"Content-Type": "application/json"})
+
+    def post_result(self, jid, output, rc, stderr=None):
+        # 54th round: Version-Handshake (version in jedem Result) + stderr getrennt
+        body = json.dumps({"id": jid, "rc": int(rc), "output": output,
+                           "stderr": stderr, "version": agent_version()}).encode("utf-8")
+        status, _ = self._request("POST", "/jobs/%s/result" % jid, body=body,
+                                  headers={"Content-Type": "application/json"})
+        if status != 200:
+            raise RuntimeError("result: HTTP %d" % status)
+
+    def fetch_file(self, fid, target):
+        # file from the relay file store into the VM; rc = HTTP status (200 -> 0)
+        status, data = self._request("GET", "/files/%s" % fid)
+        if status != 200:
+            return status
+        with open(target, "wb") as f:
+            f.write(data)
+        return 0
+
+    def send_file(self, path):
+        # file from the VM into the relay file store; rc 1 without upload if above FILEMAX
+        try:
+            with open(path, "rb") as f:
+                data = f.read(FILEMAX + 1)
+        except OSError:
+            return 1, None
+        if len(data) > FILEMAX:
+            return 1, None
+        status, resp = self._request("POST", "/files", body=data,
+                                     headers={"Content-Type": "application/octet-stream"})
+        if status != 200:
+            return status, None
+        return 0, json.loads(resp.decode("utf-8"))
+
+
+def run_cmd(cmd, jid=None, timeout_s=None, cwd=None, env=None, relay=None):
+    # 54th round: Job-Spec - timeout_s (1-900, Server validiert; Agent setzt timeout),
+    # optional cwd/env, stdout/stderr getrennt; Heartbeat (Lease) + Partial-Results im Lauf.
+    tmo = timeout_s if (timeout_s and 1 <= timeout_s <= 900) else CMAX
+    penv = None
+    if env:
+        penv = dict(os.environ)
+        penv.update({k: v for k, v in env.items()})
+    try:
+        # 55th round: stdout in Temp-Datei (nicht PIPE) - Partial-Thread tailt inkrementell
+        import tempfile
+        tf = tempfile.NamedTemporaryFile(prefix="agent-job-", suffix=".out", delete=False)
+        p = subprocess.Popen(["timeout", str(tmo), "bash", "-lc", cmd], stdout=tf, stderr=subprocess.PIPE,
+                             cwd=cwd if cwd else None, env=penv)  # timeout(1) erzwingt tmo -> rc 124
+        out_path = tf.name
+        tf.close()
+        CURRENT_JOB["jid"] = jid
+        CURRENT_JOB["proc"] = p
+        hb_stop = {"stop": False}
+        hb_thread = None
+        part_thread = None
+        if relay is not None and jid:
+            import threading as _th
+            def _hb():
+                while not hb_stop["stop"]:
+                    time.sleep(HEARTBEAT_S)
+                    if hb_stop["stop"]:
+                        return
+                    try:
+                        relay.heartbeat(jid)
+                    except Exception:
+                        pass
+            hb_thread = _th.Thread(target=_hb, daemon=True)
+            hb_thread.start()
+            def _part():
+                # 55th round: SSE-Progress-Muster - neuer Output seit letztem Posten aus der Temp-Datei tailen
+                sent_off = 0
+                while not hb_stop["stop"]:
+                    time.sleep(PARTIAL_S)
+                    if hb_stop["stop"]:
+                        return
+                    try:
+                        with open(out_path, "rb") as f:
+                            f.seek(sent_off)
+                            chunk = f.read(65536)
+                            sent_off += len(chunk)
+                        if chunk:
+                            relay.post_partial(jid, chunk.decode("utf-8", "replace"))
+                    except Exception:
+                        pass
+            part_thread = _th.Thread(target=_part, daemon=True)
+            part_thread.start()
+        try:
+            err_b = None
+            try:
+                err_b = p.communicate(timeout=tmo + 5)[1]  # stdout ging in die Temp-Datei
+            except subprocess.TimeoutExpired:
+                p.kill()
+                err_b = p.communicate()[1]
+                rc = 124
+            rc = p.returncode
+            with open(out_path, "rb") as f:
+                out = f.read().decode("utf-8", "replace")
+            err = (err_b or b"").decode("utf-8", "replace")
+            if rc == 124:
+                err += "\n[agent: timeout %ds -> rc 124]" % tmo
+        finally:
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
+    finally:
+        hb_stop["stop"] = True
+        CURRENT_JOB["jid"] = None
+        CURRENT_JOB["proc"] = None
+    return rc, out[:OUTMAX], err[:OUTMAX]
+
+
+def execute(cmd, relay, jid=None, spec=None):
+    # prefixes FETCH (file into the VM) and SEND (file out of the VM), else shell job
+    # (21st round: prefix rename; the server treats cmd as opaque)
+    if cmd.startswith("FETCH ") and len(cmd.split(" ", 2)) == 3:
+        _, fid, target = cmd.split(" ", 2)
+        rc = relay.fetch_file(fid, target)
+        return rc, "FETCH id=%s target=%s rc=%d" % (fid, target, rc), ""
+    if cmd.startswith("SEND ") and len(cmd.split(" ", 1)) == 2:
+        _, path = cmd.split(" ", 1)
+        rc, info = relay.send_file(path)
+        if rc != 0 or not info:
+            return (rc if rc else 1), "SEND fehlgeschlagen rc=%d" % rc, ""
+        return 0, "SEND id=%s size=%d" % (info["id"], info["size"]), ""
+    return run_cmd(cmd, jid, timeout_s=(spec or {}).get("timeout_s"), cwd=(spec or {}).get("cwd"),
+                   env=(spec or {}).get("env"), relay=relay)
+
+
+def log_history(entry):
+    # Verlauf der ausgefuehrten Jobs + Dateiuebertragungen (vmadmin zeigt ihn an)
+    try:
+        os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
+        with open(HISTORY_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=True) + "\n")
+        # Deckel: letzte HISTORY_MAX Zeilen behalten
+        with open(HISTORY_FILE, encoding="utf-8") as f:
+            lines = f.readlines()
+        if len(lines) > HISTORY_MAX:
+            with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+                f.writelines(lines[-HISTORY_MAX:])
+    except OSError:
+        pass
+
+
+def _read_stat():
+    with open("/proc/stat", encoding="utf-8") as f:
+        parts = f.readline().split()
+    vals = [int(x) for x in parts[1:]]
+    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+    total = sum(vals)
+    return idle, total
+
+
+def _sample_status():
+    # CPU% als Delta zweier /proc/stat-Messungen (100 ms), RAM/IO/Netzwerk aus /proc
+    idle0, total0 = _read_stat()
+    time.sleep(0.1)
+    idle1, total1 = _read_stat()
+    cpu_pct = 0.0
+    if total1 > total0:
+        cpu_pct = round(100.0 * (1.0 - (idle1 - idle0) / (total1 - total0)), 1)
+    mem_total = mem_avail = 0
+    with open("/proc/meminfo", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("MemTotal:"):
+                mem_total = int(line.split()[1])
+            elif line.startswith("MemAvailable:"):
+                mem_avail = int(line.split()[1])
+    mem_used_pct = round(100.0 * (mem_total - mem_avail) / mem_total, 1) if mem_total else 0.0
+    net_rx = net_tx = 0
+    with open("/proc/net/dev", encoding="utf-8") as f:
+        for line in f.readlines()[2:]:
+            iface, rest = line.split(":", 1)
+            if iface.strip() == "lo":
+                continue
+            f2 = rest.split()
+            net_rx += int(f2[0]); net_tx += int(f2[8])
+    io_r = io_w = 0
+    try:
+        with open("/proc/diskstats", encoding="utf-8") as f:
+            for line in f:
+                f3 = line.split()
+                if len(f3) > 13 and f3[2].startswith("vd") or (len(f3) > 13 and f3[2].startswith("sd")):
+                    io_r += int(f3[5]); io_w += int(f3[9])
+    except OSError:
+        pass
+    uptime_s = 0.0
+    with open("/proc/uptime", encoding="utf-8") as f:
+        uptime_s = float(f.read().split()[0])
+    return {"ts": time.time(), "cpu_pct": cpu_pct, "mem_pct": mem_used_pct,
+            "mem_total_kb": mem_total, "mem_used_kb": mem_total - mem_avail,
+            "net_rx_bytes": net_rx, "net_tx_bytes": net_tx,
+            "io_read_sectors": io_r, "io_write_sectors": io_w,
+            "uptime_s": uptime_s, "load": list(os.getloadavg())}
+
+
+def _ps_list(filter_str=""):
+    # Prozessliste aus /proc (immer mit PID); Filter als Substring auf cmd oder user
+    rows = []
+    total_mem = 1
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            total_mem = int([l for l in f if l.startswith("MemTotal:")][0].split()[1])
+    except (OSError, IndexError):
+        pass
+    clk = os.sysconf("SC_CLK_TCK")
+    uptime = 0.0
+    try:
+        with open("/proc/uptime", encoding="utf-8") as f:
+            uptime = float(f.read().split()[0])
+    except OSError:
+        pass
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        try:
+            with open("/proc/%s/cmdline" % name, "rb") as f:
+                cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+            if not cmd:
+                with open("/proc/%s/comm" % name, encoding="utf-8") as f:
+                    cmd = "[" + f.read().strip() + "]"
+            uid = 0
+            rss_kb = 0
+            with open("/proc/%s/status" % name, encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("Uid:"):
+                        uid = int(line.split()[1])
+                    elif line.startswith("VmRSS:"):
+                        rss_kb = int(line.split()[1])
+            with open("/proc/%s/stat" % name, encoding="utf-8") as f:
+                st = f.read().rsplit(")", 1)[1].split()
+            utime, stime = int(st[11]), int(st[12])
+            cpu_pct = round(100.0 * (utime + stime) / clk / uptime, 1) if uptime and clk else 0.0
+            import pwd
+            try:
+                user = pwd.getpwuid(uid).pw_name
+            except KeyError:
+                user = str(uid)
+        except (OSError, IndexError, ValueError):
+            continue
+        if filter_str and filter_str.lower() not in (cmd + " " + user).lower():
+            continue
+        rows.append({"pid": pid, "user": user, "cpu_pct": cpu_pct,
+                     "mem_pct": round(100.0 * rss_kb / total_mem, 2), "cmd": cmd[:300]})
+    rows.sort(key=lambda r: r["pid"])
+    return {"count": len(rows), "processes": rows}
+
+
+def _sysinfo():
+    model = "?"
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    model = line.split(":", 1)[1].strip()
+                    break
+    except OSError:
+        pass
+    import socket, platform, shutil
+    du = shutil.disk_usage("/")
+    return {"hostname": socket.gethostname(), "kernel": platform.release(),
+            "cpu_model": model, "cpu_cores": os.cpu_count(),
+            "ram_total_kb": _sample_status()["mem_total_kb"],
+            "disk": [{"mount": "/", "size_bytes": du.total, "used_bytes": du.used, "free_bytes": du.free}]}
+
+
+AGENT_UNIT = "agent-sandbox-agent.service"
+_UNIT_RE = None
+
+
+def _unit_re():
+    global _UNIT_RE
+    if _UNIT_RE is None:
+        import re
+        _UNIT_RE = re.compile(r"^[A-Za-z0-9_.@-]+\.service$")
+    return _UNIT_RE
+
+
+def _units_list():
+    import subprocess
+    r = subprocess.run(["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"],
+                       capture_output=True, text=True, timeout=30)
+    units = []
+    for ln in (r.stdout or "").splitlines():
+        parts = ln.split(None, 4)
+        if len(parts) >= 4:
+            units.append({"unit": parts[0], "load": parts[1], "active": parts[2], "sub": parts[3],
+                          "description": parts[4] if len(parts) > 4 else ""})
+    return {"units": units[:300], "ok": r.returncode == 0}
+
+
+def _unit_status(unit):
+    if not _unit_re().match(unit or ""):
+        raise ValueError("unit muss *.service sein")
+    import subprocess
+    a = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True, timeout=30)
+    j = subprocess.run(["journalctl", "-u", unit, "-n", "30", "--no-pager", "-o", "short-iso"],
+                       capture_output=True, text=True, timeout=30)
+    return {"unit": unit, "active": a.stdout.strip() or "unknown",
+            "rc": a.returncode, "journal": j.stdout[-8000:] if j.returncode == 0 else (j.stderr or "")[:500]}
+
+
+def _unit_action(unit, action):
+    # agent-sandbox-agent.service: NUR status erlaubt (Schutz gegen Selbst-Kill via API)
+    if not _unit_re().match(unit or ""):
+        raise ValueError("unit muss *.service sein")
+    if action not in ("start", "restart", "stop"):
+        raise ValueError("action muss start|restart|stop sein")
+    if unit == AGENT_UNIT:
+        raise ValueError("agent-sandbox-agent.service: nur status erlaubt")
+    import subprocess
+    r = subprocess.run(["sudo", "-n", "systemctl", action, unit], capture_output=True, text=True, timeout=60)
+    return {"unit": unit, "action": action, "rc": r.returncode,
+            "detail": "" if r.returncode == 0 else (r.stderr.strip() or r.stdout.strip())[:500]}
+
+
+def handle_control(c, relay):
+    # 51st round: Control-Frame aus dem Long-Poll ausfuehren und Ergebnis posten
+    cid, op, args = c.get("id"), c.get("op"), c.get("args") or {}
+    try:
+        if op == "ps":
+            res = _ps_list(args.get("filter") or "")
+        elif op == "kill":
+            pid = int(args.get("pid", 0))
+            if pid == os.getpid():
+                raise ValueError("PID des agent-sandbox-agent ist ausgeschlossen")
+            if pid <= 1:
+                raise ValueError("ungueltige PID")
+            import signal
+            os.kill(pid, signal.SIGKILL if args.get("force") else signal.SIGTERM)
+            res = {"pid": pid, "signal": "SIGKILL" if args.get("force") else "SIGTERM"}
+        elif op == "sysinfo":
+            res = _sysinfo()
+        elif op == "status":
+            res = _sample_status()
+        elif op == "metrics":
+            # 52nd round: Metrik-Ring (letzte 2 h) aus metrics.jsonl
+            limit = int(args.get("limit", 1440))
+            rows = []
+            try:
+                with open(METRICS_FILE, encoding="utf-8") as f:
+                    for ln in f:
+                        try:
+                            rows.append(json.loads(ln))
+                        except ValueError:
+                            pass
+            except OSError:
+                pass
+            res = {"samples": rows[-limit:], "interval_s": METRICS_INTERVAL, "max": METRICS_MAX}
+        elif op == "units":
+            res = _units_list()
+        elif op == "unit_status":
+            res = _unit_status(args.get("unit", ""))
+        elif op == "unit_action":
+            res = _unit_action(args.get("unit", ""), args.get("action", ""))
+        elif op == "reboot":
+            # 53rd round: Worker rebooten; delay_s=0 sofort, sonst detached sleep+reboot
+            # (darf den Long-Poll nicht blockieren)
+            delay_s = int(args.get("delay_s", 0) or 0)
+            if not 0 <= delay_s <= 3600:
+                raise ValueError("delay_s muss 0-3600 sein")
+            import subprocess as _sp
+            if delay_s == 0:
+                _sp.Popen(["sudo", "-n", "systemctl", "reboot"])
+                res = {"reboot": "now"}
+            else:
+                _sp.Popen(["sh", "-c", "sleep %d && sudo -n systemctl reboot" % delay_s])
+                res = {"reboot_in_s": delay_s}
+        elif op == "killjob":
+            jid = args.get("jid")
+            proc = CURRENT_JOB.get("proc")
+            if jid and CURRENT_JOB.get("jid") == jid and proc is not None and proc.poll() is None:
+                proc.terminate()  # SIGTERM; run_cmd raeumt auf und postet das Result
+                res = {"jid": jid, "killed": True}
+            else:
+                res = {"jid": jid, "killed": False, "hinweis": "kein laufender Prozess fuer diesen Job"}
+        else:
+            raise ValueError("unbekannter op: %r" % op)
+        relay.post_ctrl(cid, True, res, None)
+    except Exception as e:
+        relay.post_ctrl(cid, False, None, "%s: %s" % (type(e).__name__, e))
+
+
+_LAST_SAMPLE = {"ts": 0.0, "io_r": 0, "io_w": 0, "rx": 0, "tx": 0}
+
+
+def _metrics_loop():
+    # 51st/52nd round: alle 5 s CPU/RAM/IO/Net samplen (Raten als Bytes/s), Ring letzte 2 h
+    global _LAST_SAMPLE
+    while True:
+        try:
+            s = _sample_status()
+            dt = max(0.001, s["ts"] - _LAST_SAMPLE["ts"]) if _LAST_SAMPLE["ts"] else METRICS_INTERVAL
+            entry = {"ts": s["ts"], "cpu_pct": s["cpu_pct"], "mem_pct": s["mem_pct"],
+                     "io_read_Bps": round(max(0, s["io_read_sectors"] - _LAST_SAMPLE["io_r"]) * 512 / dt),
+                     "io_write_Bps": round(max(0, s["io_write_sectors"] - _LAST_SAMPLE["io_w"]) * 512 / dt),
+                     "net_rx_Bps": round(max(0, s["net_rx_bytes"] - _LAST_SAMPLE["rx"]) / dt),
+                     "net_tx_Bps": round(max(0, s["net_tx_bytes"] - _LAST_SAMPLE["tx"]) / dt)}
+            _LAST_SAMPLE = {"ts": s["ts"], "io_r": s["io_read_sectors"], "io_w": s["io_write_sectors"],
+                            "rx": s["net_rx_bytes"], "tx": s["net_tx_bytes"]}
+            try:
+                lines = []
+                if os.path.exists(METRICS_FILE):
+                    with open(METRICS_FILE, encoding="utf-8") as f:
+                        lines = f.readlines()
+                lines.append(json.dumps(entry) + "\n")
+                if len(lines) > METRICS_MAX:
+                    lines = lines[-METRICS_MAX:]
+                tmp = METRICS_FILE + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.writelines(lines)
+                os.replace(tmp, METRICS_FILE)
+            except OSError:
+                pass
+        except Exception:
+            pass
+        time.sleep(METRICS_INTERVAL)
+
+
+def _write_state(**kw):
+    try:
+        st = {}
+        if os.path.exists(STATE_FILE):
+            with open(STATE_FILE, encoding="utf-8") as f:
+                st = json.load(f)
+        st.update(kw)
+        st["ts"] = time.time()
+        tmp = STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+        os.replace(tmp, STATE_FILE)
+    except OSError:
+        pass
+
+
+def poll_once(relay):
+    # one cycle: long poll, execution, result; None when idle (no sleep needed)
+    j = relay.next_job()
+    if j is None:
+        _write_state(last_ok=time.time())
+        return None
+    if "control" in j:
+        # 55th round: FALLBACK fuer alte Relays - neue Relays stellen Control-Frames
+        # ausschliesslich ueber /worker/ctrl/next zu (eigene Verbindung, _ctrl_loop)
+        _write_state(last_ok=time.time())
+        handle_control(j["control"], relay)
+        return "ctrl:" + str(j["control"].get("id"))
+    start_ts = time.time()
+    spec = {k: j.get(k) for k in ("timeout_s", "cwd", "env")}
+    try:
+        rc, out, err = execute(j["cmd"], relay, jid=j["id"], spec=spec)
+    except Exception as e:
+        # 46th round: Exception in FETCH/SEND darf den Job nicht ewig 'running' lassen
+        # (result wird immer gepostet; 900-s-Cap greift nur bei run_cmd)
+        rc, out, err = 1, "agent-error: %s" % e, ""
+    relay.post_result(j["id"], out, rc, stderr=err)
+    _write_state(last_ok=time.time())
+    end_ts = time.time()
+    cmd = j.get("cmd") or ""
+    parts = cmd.split()
+    base = {"start_ts": start_ts, "end_ts": end_ts, "duration_s": round(end_ts - start_ts, 3)}
+    if parts and parts[0] == "FETCH" and len(parts) >= 3:
+        entry = dict(base, ts=end_ts, type="file", dir="in", id=j["id"],
+                     submitter=j.get("submitter"), path=parts[2], rc=rc, out_bytes=len(out))
+    elif parts and parts[0] == "SEND" and len(parts) >= 2:
+        entry = dict(base, ts=end_ts, type="file", dir="out", id=j["id"],
+                     submitter=j.get("submitter"), path=parts[1], rc=rc, out_bytes=len(out))
+    else:
+        # 51st round: auch die Ausgabe im Verlauf (gedeckelt) fuer die Detailansicht
+        entry = dict(base, ts=end_ts, type="job", id=j["id"],
+                     submitter=j.get("submitter"), cmd=cmd, rc=rc, out_bytes=len(out),
+                     output=out[:HISTORY_OUTMAX] + ("\n[gekürzt, voll %d Bytes]" % len(out) if len(out) > HISTORY_OUTMAX else ""))
+    log_history(entry)
+    return j["id"]
+
+
+def _ctrl_loop(relay_ctrl):
+    # 54th round: Daemon-Thread mit EIGENER Long-Poll-Verbindung nur fuer Control-Frames
+    # (GET /worker/ctrl/next) - komplett entkoppelt von der Job-Queue
+    while True:
+        try:
+            c = relay_ctrl.next_ctrl()
+            if c is None:
+                continue
+            handle_control(c, relay_ctrl)
+        except Exception as e:
+            print("ctrl-error:", e, file=sys.stderr)
+            time.sleep(1)
+
+
+def main():
+    if "<" in ENDPOINT:
+        # Platzhalter nicht ersetzt: statt [Errno -2] Name or service not known pro Poll
+        # einmal klar melden und idlen (die Endpoint-Datei wird nur beim Start gelesen;
+        # vmadmin startet den Agent nach dem Setzen des Endpoints neu).
+        print("agent-error: ENDPOINT is still the placeholder %r - Relay-Endpoint ueber die "
+              "vmadmin-UI setzen (Karte Relay-Endpoint / POST /admin/api/endpoint) oder die Datei "
+              "%s beschreiben; der Agent liest sie nur beim Start." % (ENDPOINT, ENDPOINT_FILE),
+              file=sys.stderr)
+        while True:
+            time.sleep(60)
+    relay = Relay(ENDPOINT, TOKEN)
+    import threading
+    threading.Thread(target=_metrics_loop, daemon=True).start()  # 51st round: Metrik-Ring alle 5 s
+    relay_ctrl = Relay(ENDPOINT, TOKEN)  # 54th round: zweite, eigene Verbindung fuer Control-Frames
+    threading.Thread(target=_ctrl_loop, args=(relay_ctrl,), daemon=True).start()
+    _write_state(started=time.time())
+    while True:
+        try:
+            poll_once(relay)
+        except Exception as e:
+            print("agent-error:", e, file=sys.stderr)
+            time.sleep(1)  # only on errors; when idle the long poll blocks
+
+
+if __name__ == "__main__":
+    main()

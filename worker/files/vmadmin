@@ -1,0 +1,1440 @@
+#!/usr/bin/env python3
+# vmadmin - admin UI of the sandbox-worker VM on port 80 (host access only; NAT without DNAT)
+# style like the relay admin UI (relay/templates/admin.html): dark theme, login card with
+# sessionStorage, hash navigation, native <dialog> modals, CSP nonce, 401 without challenge
+# (round 14: basic challenges trigger native browser login dialogs).
+# Python stdlib only (http.server), no packages - provisioned via cloud-init.
+# sources: AmbientCapabilities=CAP_NET_BIND_SERVICE (systemd.exec, port < 1024 without root),
+# ttyd default port 7681, no -c credential (ttyd sends no X-Frame-Options/frame-ancestors,
+# so it can be iframed; vmadmin CSP allows frame-src http://<host>:7681),
+# Python http.server (BaseHTTPRequestHandler/ThreadingHTTPServer).
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+PORT = 80
+ADMIN_USERNAME = "admin"
+CONF_DIR = os.path.join(os.path.expanduser("~"), ".config", "agent-sandbox")
+TOKEN_FILE = os.path.join(CONF_DIR, "worker-token")
+ENDPOINT_FILE = os.path.join(CONF_DIR, "endpoint")
+ADMIN_HASH_FILE = os.path.join(CONF_DIR, "admin-hash")
+VERSION_FILE = "/etc/vmadmin.version"  # einzige Wahrheit zur Laufzeit; wird von vm-bootstrap (install/update) aus der Repo-VERSION-Datei geschrieben
+
+
+def read_version():
+    # Versionsstand: IMMER aus der VERSION-Datei lesen (Repo: VERSION auf worker; in der VM: /etc/vmadmin.version)
+    try:
+        with open(VERSION_FILE, encoding="utf-8") as f:
+            v = f.read().strip()
+            if v:
+                return v
+    except OSError:
+        pass
+    return "unbekannt"
+
+
+VERSION = read_version()
+AGENT_SERVICE = "agent-sandbox-agent"
+TTYD_SERVICE = "ttyd-worker"
+TTYD_PORT = 7681
+# session cookie (for the /terminal iframe, which cannot send an Authorization header):
+# browsers only attach cached basic-auth credentials after a WWW-Authenticate challenge, which
+# we deliberately never send (round 14); a same-origin session cookie is sent automatically.
+SESSION_COOKIE = "vmadmin_session"
+SESSION_TTL = 12 * 3600
+SESSIONS = {}  # token -> expiry (epoch); guarded by SESSIONS_LOCK
+SESSIONS_LOCK = threading.Lock()
+HISTORY_FILE = os.path.join(CONF_DIR, "history.jsonl")
+METRICS_FILE = os.path.join(CONF_DIR, "metrics.jsonl")   # 51st round: Agent-Ring (5 s, 2 h)
+STATE_FILE = os.path.join(CONF_DIR, "agent-state.json")   # 51st round: last_ok des Agents
+HISTORY_SHOWN = 200
+MAX_BODY = 1024 * 1024  # 1 MiB Request-Body-Deckel (sonst 413)
+
+# lockout per client IP like the relay: 5 failures -> 300 s, doubling up to 3600 s
+LOCK_FAILS = 5
+LOCK_BASE = 300
+LOCK_MAX = 3600
+_locks = {}
+_locks_guard = threading.Lock()
+
+
+def sha256_hex(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def stored_admin_hash():
+    try:
+        with open(ADMIN_HASH_FILE, encoding="utf-8") as f:
+            h = f.read().strip()
+        return h if re.fullmatch(r"[0-9a-f]{64}", h) else None
+    except OSError:
+        return None
+
+
+def validate_token(tok):
+    # worker token: ASCII, no whitespace, 8-128 chars (the relay issues 32-byte urlsafe)
+    return isinstance(tok, str) and tok.isascii() and 8 <= len(tok) <= 128 \
+        and tok == tok.strip() and not any(c.isspace() for c in tok)
+
+
+def validate_endpoint(ep):
+    # relay endpoint: https URL, ASCII, no whitespace, 8-200 chars, host required
+    # (21st round: vm-install.sh --domain optional, the endpoint lands here instead)
+    if not (isinstance(ep, str) and ep.isascii() and 8 <= len(ep) <= 200
+            and ep == ep.strip() and not any(c.isspace() for c in ep)):
+        return False
+    if not ep.startswith("https://") or len(ep) <= len("https://"):
+        return False
+    return urlsplit(ep).hostname is not None
+
+
+def validate_admin_pw(pw):
+    # own login password: 8-128 chars, printable (spaces allowed)
+    return isinstance(pw, str) and 8 <= len(pw) <= 128 \
+        and all(0x20 <= ord(c) <= 0x7E for c in pw) and pw == pw.strip()
+
+
+def write_atomic(path, content, mode=0o600):
+    # atomic: tmp in the same directory, then rename (no half-written state)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _http_get(url):
+    r = run(["curl", "-fsSL", "--max-time", "30", url])
+    return r.stdout if r.returncode == 0 else None
+
+
+def run(cmd_argv, sudo=False):
+    # sudo -n: nie nach einem Passwort fragen - bei Bedarf sofort Fehler statt
+    # Prompt/Timeout im systemd-Dienst (sudo(8): -n non-interactive, sofortiger Exit)
+    argv = (["sudo", "-n"] if sudo else []) + cmd_argv
+    return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+
+def restart_agent():
+    # Agent neu starten; bei rc!=0 Diagnoseschnipsel aus systemctl status mitgeben
+    # (42nd round: 500 mit nichtssagendem Body war nicht diagnostizierbar)
+    try:
+        r = run(["systemctl", "restart", AGENT_SERVICE], sudo=True)
+    except Exception as e:
+        return 1, "restart-Ausfuehrung fehlgeschlagen: %s" % e
+    if r.returncode == 0:
+        return 0, ""
+    detail = (r.stderr.strip() or r.stdout.strip() or "")
+    try:
+        st = run(["systemctl", "status", AGENT_SERVICE, "--no-pager", "-n", "15", "-l"], sudo=True)
+        tail = "\n".join((st.stdout + st.stderr).strip().splitlines()[-12:])
+        if tail:
+            detail = (detail + "\n" if detail else "") + tail
+    except Exception:
+        pass
+    print("WARN: restart %s rc=%d: %s" % (AGENT_SERVICE, r.returncode, detail), flush=True)  # landet im Journal
+    return r.returncode, detail
+
+
+def read_proc_uptime():
+    with open("/proc/uptime", encoding="ascii") as f:
+        return int(float(f.read().split()[0]))
+
+
+def read_state():
+    mem_total = mem_avail = None
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for ln in f:
+                if ln.startswith("MemTotal:"):
+                    mem_total = int(ln.split()[1]) * 1024
+                elif ln.startswith("MemAvailable:"):
+                    mem_avail = int(ln.split()[1]) * 1024
+    except OSError:
+        pass
+    loads = []
+    try:
+        with open("/proc/loadavg", encoding="ascii") as f:
+            loads = [float(x) for x in f.read().split()[:3]]
+    except (OSError, ValueError):
+        pass
+    disk = shutil.disk_usage("/")
+    tok_mask = None
+    try:
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            t = f.read().strip()
+        if t:
+            tok_mask = {"laenge": len(t), "ende": t[-4:] if len(t) >= 4 else t}
+    except OSError:
+        pass
+    endpoint = None
+    try:
+        with open(ENDPOINT_FILE, encoding="utf-8") as f:
+            e = f.read().strip()
+        if e:
+            endpoint = e
+    except OSError:
+        pass
+    agent = run(["systemctl", "is-active", AGENT_SERVICE])
+    ttyd = run(["systemctl", "is-active", TTYD_SERVICE])
+    vm_admin = run(["systemctl", "is-active", "vm-admin.service"])
+    sysr = run(["systemctl", "is-system-running"])
+    boot_id = None
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as f:
+            boot_id = f.read().strip()
+    except OSError:
+        pass
+    ci = run(["cloud-init", "status"])
+    return {
+        "hostname": os.uname().nodename,
+        "kernel": os.uname().release,
+        "uptime_s": read_proc_uptime(),
+        "boot_id": boot_id,
+        "cloud_init": ci.stdout.strip() or ("error rc=%d" % ci.returncode if ci.returncode else "unbekannt"),
+        "system_running": sysr.stdout.strip() or "unbekannt",
+        "load": loads,
+        "ram_total": mem_total, "ram_avail": mem_avail,
+        "disk_total": disk.total, "disk_used": disk.total - disk.free,
+        "agent": agent.stdout.strip() or "unbekannt",
+        "vm_admin": vm_admin.stdout.strip() or "unbekannt",
+        "ttyd": ttyd.stdout.strip() or "unbekannt",
+        "token_mask": tok_mask,
+        "endpoint": endpoint,
+        "version": VERSION,
+        # 51st round: letzter erfolgreicher Relay-Kontakt des Agents (LED auf der Statusseite)
+        "agent_last_ok_age_s": agent_last_ok_age(),
+    }
+
+
+def agent_last_ok_age():
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            st = json.load(f)
+        lo = st.get("last_ok")
+        if lo:
+            return round(time.time() - float(lo), 1)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _lock_state(peer):
+    rec = _locks.get(peer)
+    if not rec:
+        rec = _locks[peer] = [0, 0]
+    return rec
+
+
+def register_fail(peer):
+    with _locks_guard:
+        fails, until = _lock_state(peer)
+        fails += 1
+        if fails >= LOCK_FAILS:
+            until = time.time() + min(LOCK_BASE * (2 ** (fails - LOCK_FAILS)), LOCK_MAX)
+        _locks[peer] = [fails, until]
+    return fails, until
+
+
+def lockout_remaining(peer):
+    with _locks_guard:
+        _, until = _lock_state(peer)
+        return max(0, until - time.time())
+
+
+def clear_fails(peer):
+    with _locks_guard:
+        _locks.pop(peer, None)
+
+
+def session_token_from_headers(headers):
+    c = SimpleCookie()
+    try:
+        c.load(headers.get("Cookie") or "")
+    except Exception:
+        return None
+    m = c.get(SESSION_COOKIE)
+    return m.value if m else None
+
+
+def session_valid(token):
+    if not token:
+        return False
+    now = time.time()
+    with SESSIONS_LOCK:
+        exp = SESSIONS.get(token)
+        if exp is None:
+            return False
+        if exp < now:
+            del SESSIONS[token]
+            return False
+        return True
+
+
+def create_session():
+    token = secrets.token_urlsafe(24)
+    with SESSIONS_LOCK:
+        # alte Sessions desselben Alters begrenzen
+        if len(SESSIONS) > 64:
+            for k in [k for k, v in SESSIONS.items() if v < time.time()]:
+                del SESSIONS[k]
+        SESSIONS[token] = time.time() + SESSION_TTL
+    return token
+
+
+def drop_session(token):
+    with SESSIONS_LOCK:
+        SESSIONS.pop(token, None)
+
+
+def check_admin(auth_header, peer):
+    # returns None on success, else (status_code, headers)
+    rem = lockout_remaining(peer)
+    if rem > 0:
+        return 429, {"Retry-After": str(int(rem) + 1)}
+    stored = stored_admin_hash()
+    if stored is None:
+        return 503, {}
+    ok = False
+    if auth_header:
+        m = re.fullmatch(r"Basic ([A-Za-z0-9+/=]+)", auth_header)
+        if m:
+            try:
+                user, _, pw = base64.b64decode(m.group(1)).decode("utf-8", "replace").partition(":")
+                ok = secrets.compare_digest(user.encode(), ADMIN_USERNAME.encode()) \
+                    and secrets.compare_digest(sha256_hex(pw).encode(), stored.encode())
+            except Exception:
+                ok = False
+    if not ok:
+        register_fail(peer)
+        time.sleep(0.5)
+        # 401 without WWW-Authenticate: see round 14 (native browser login dialogs)
+        return 401, {}
+    clear_fails(peer)
+    return None, {}
+
+
+HTML = r"""<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sandbox-worker Verwaltung</title>
+  <link rel="icon" href="data:,">  <!-- leeres Icon: kein favicon-Request -> kein 404 in der Konsole (MDN link rel=icon) -->
+<style>
+:root{
+  --bg:#0f1216;--panel:#171b21;--panel2:#1d222a;--line:#2a313b;--text:#e6e9ee;
+  --muted:#8b94a1;--acc:#4da3ff;--acc2:#7ee2b8;--warn:#ffb454;--err:#ff6b6b;--radius:10px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,sans-serif}
+a{color:var(--acc)}
+code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em}
+header{display:flex;flex-wrap:wrap;gap:.8rem;align-items:center;padding:.7rem 1.2rem;
+  background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:1.05rem;margin:0;font-weight:650;letter-spacing:.02em}
+header h1 span{color:var(--acc)}
+nav{display:flex;gap:.35rem;flex-wrap:wrap;margin-left:auto}
+nav button{border:1px solid transparent;background:none;color:var(--muted);padding:.4rem .8rem;
+  border-radius:8px;cursor:pointer;font-size:.9rem}
+nav button.active{color:var(--text);background:var(--panel2);border-color:var(--line)}
+nav button:hover{color:var(--text)}
+main{max-width:1080px;margin:1.2rem auto 4rem;padding:0 1.2rem}
+section.page{display:none}
+section.page.active{display:block}
+h2{font-size:1.15rem;margin:1.4rem 0 .5rem}
+h3{font-size:1rem;margin:1rem 0 .3rem;color:var(--acc2)}
+.muted{color:var(--muted);font-size:.85rem}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:1rem 1.2rem;margin:.5rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem;margin:.6rem 0 1rem}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:.8rem 1rem}
+.stat b{display:block;font-size:1.4rem;font-weight:650}
+.stat small{color:var(--muted)}
+.bar{height:10px;background:var(--panel2);border-radius:6px;overflow:hidden;margin:.3rem 0 .2rem}
+.bar div{height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .4s}
+table{border-collapse:collapse;width:100%;margin:.4rem 0 1rem;font-size:.88rem}
+th,td{border-bottom:1px solid var(--line);padding:.42rem .55rem;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;white-space:nowrap}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);color:var(--text);
+  border-radius:8px;padding:.45rem .6rem;font-size:.9rem}
+input:focus{outline:none;border-color:var(--acc)}
+button{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;
+  padding:.4rem .8rem;cursor:pointer;font-size:.88rem}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#08121f;font-weight:600}
+button.primary:hover{filter:brightness(1.1)}
+button.danger:hover{border-color:var(--err);color:var(--err)}
+#login{max-width:420px;margin:8vh auto}
+#login .card{display:grid;gap:.7rem}
+#login input{width:100%}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:var(--radius);
+  padding:1.2rem 1.4rem;max-width:520px;width:92vw}
+dialog::backdrop{background:rgba(5,8,12,.7)}
+dialog h3{margin:0 0 .6rem;color:var(--acc2)}
+dialog p{margin:.2rem 0 .8rem}
+.dlgrow{display:flex;gap:.6rem;justify-content:flex-end;margin-top:1rem}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:1.4rem;background:var(--panel2);
+  border:1px solid var(--acc);border-radius:8px;padding:.5rem 1rem;opacity:0;transition:opacity .3s;z-index:9;
+  max-width:90vw;max-height:40vh;overflow-y:auto;white-space:pre-wrap;text-align:left}
+.toast.show{opacity:1}
+.toast.err{border-color:#e5484d;background:rgba(229,72,77,.18)}
+.toast.warn{border-color:#e2b93b;background:rgba(226,185,59,.14)}
+#toast-copy{margin-left:.6rem;padding:.1rem .5rem;font-size:.75rem}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:.7rem .9rem;
+  overflow-x:auto;font-size:.82rem;max-height:420px;overflow-y:auto}
+.row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+label.field{display:block;margin:.4rem 0}
+label.field input{width:100%}
+</style>
+</head>
+<body>
+<header>
+  <h1>sandbox-worker <span>Verwaltung</span></h1>
+  <div class="muted" id="mode"></div>
+  <nav id="nav">
+    <button data-page="status">Status</button>
+    <button data-page="einstellungen">Einstellungen</button>
+    <button data-page="dienste">Dienste</button>
+    <button data-page="verlauf">Verlauf</button>
+    <button data-page="terminal">Terminal</button>
+    <button data-page="logout">Logout</button>
+  </nav>
+</header>
+<main>
+
+<section class="page" id="page-login">
+  <div class="card" id="login">
+    <h2 style="margin-top:0">Login</h2>
+    <p class="muted" id="loginmsg"></p>
+    <label>Passwort <input type="password" id="pw" placeholder="Admin-Passwort" autocomplete="current-password"></label>
+    <button class="primary" id="btn-login">Anmelden</button>
+  </div>
+</section>
+
+<section class="page" id="page-status">
+  <h2>Status</h2>
+  <div class="row">
+    <label class="row" style="gap:.35rem"><input type="checkbox" id="auto" checked> Auto-Refresh alle <input type="number" id="auto-int" min="1" max="30" value="5" style="width:4.5em"> s</label>
+    <button id="btn-status-refresh">Aktualisieren</button>
+    <span class="muted" id="status-ts"></span>
+  </div>
+  <div class="grid">
+    <div class="stat"><b id="st-host">-</b><small>Hostname</small></div>
+    <div class="stat"><b id="st-uptime">-</b><small>Uptime</small></div>
+    <div class="stat"><b id="st-load">-</b><small>Last 1/5/15</small></div>
+    <div class="stat"><b id="st-kernel">-</b><small>Kernel</small></div>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Relay-Verbindung</h3>
+    <p>Endpoint: <span class="mono" id="st-endpoint">-</span>
+      <span id="relay-led" style="display:inline-block;width:.9em;height:.9em;border-radius:50%;background:#666;margin:0 .3em"></span>
+      <span class="muted" id="st-relay">-</span></p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">CPU &amp; RAM - Verlauf letzte 2 h <span class="muted">(Sample alle 5 s)</span></h3>
+    <canvas id="metrics-graph" style="width:100%;height:170px;border:1px solid #333;border-radius:6px;background:#0b0b0b"></canvas>
+    <div id="metrics-tip" style="display:none;position:fixed;pointer-events:none;background:#111;border:1px solid #555;border-radius:6px;padding:.3rem .5rem;font-size:.8rem;z-index:9"></div>
+    <p class="muted" id="st-ram"></p>
+    <p class="muted" id="st-cpu"></p>
+    <p class="muted" id="st-avg"></p>
+    <h3 style="margin-bottom:0">Datentraeger-IO &amp; Netzwerk <span class="muted">(Bytes/s, letzte 2 h)</span></h3>
+    <canvas id="metrics-graph-io" style="width:100%;height:150px;border:1px solid #333;border-radius:6px;background:#0b0b0b"></canvas>
+    <p class="muted" id="st-io"></p>
+    <p class="muted" id="st-avg-io"></p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Dateisystem ( / )</h3>
+    <div class="bar"><div id="st-diskbar"></div></div>
+    <p class="muted" id="st-disk"></p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Dienste</h3>
+    <table><tbody>
+      <tr><th>agent-sandbox-agent</th><td id="st-agent" class="mono">-</td></tr>
+      <tr><th>ttyd-worker</th><td id="st-ttyd" class="mono">-</td></tr>
+    </tbody></table>
+  </div>
+</section>
+
+<section class="page" id="page-einstellungen">
+  <h2>Relay-Endpoint <span class="muted">(Adresse des Relay-Servers)</span></h2>
+  <div class="card">
+    <p class="muted" id="ep-cur">aktuelles Endpoint: -</p>
+    <label class="field">Neues Relay-Endpoint (https://...)
+      <input id="ep" type="text" placeholder="https://..." autocomplete="off"></label>
+    <p class="muted">Ohne diese Karte bleibt der Platzhalter aus der cloud-init-Konfiguration aktiv. Der Agent liest das Endpoint nur beim Start, deshalb der Neustart.</p>
+  </div>
+  <h2>Worker-Token <span class="muted">(Relay-Anmeldung des Agenten)</span></h2>
+  <div class="card">
+    <p class="muted" id="token-mask">aktuelles Token: -</p>
+    <label class="field">Neues Worker-Token (aus der Relay-Verwaltung kopieren)
+      <input id="tok" type="password" placeholder="Token einsetzen" autocomplete="off"></label>
+    <p class="muted">Nach dem Speichern zieht der Agent Jobs mit dem neuen Token; ein restart ist nötig, weil der Agent das Token beim Start liest.</p>
+  </div>
+  <h2>Admin-Passwort <span class="muted">(dieses Login)</span></h2>
+  <div class="card">
+    <label class="field">Aktuelles Passwort <input id="oldpw" type="password" autocomplete="current-password"></label>
+    <label class="field">Neues Passwort (8-128 Zeichen) <input id="newpw" type="password" autocomplete="new-password"></label>
+  </div>
+  <h2>Update <span class="muted">(Worker-Dateien aus dem GitHub-Repo)</span></h2>
+  <div class="card">
+    <p class="muted">Aktualisiert die komplette VM-Umgebung wie nach einem --recreate (alle Worker-Dateien + Units + VERSION + Pakete/Config aus der cloud-init; raw@Commit-SHA, immutable) - nur die bestehende Konfiguration (Token, Endpoint, Admin-Passwort in ~/.config/agent-sandbox) bleibt erhalten. Installiert per sudo, startet agent-sandbox-agent und ttyd-worker neu, vm-admin detached. Der vm-admin-Neustart läuft detached (systemd-run --on-active=2s) - diese Seite lädt danach automatisch neu.</p>
+    <div class="row"><button class="primary" id="btn-vm-update">Update starten</button><span class="muted" id="vm-update-msg"></span></div>
+  </div>
+  <h2>Einstellungen speichern</h2>
+  <div class="card">
+    <p class="muted">Uebernimmt alle oben eingetragenen Werte mit einem Klick. Ob ein Agent-Neustart noetig ist, wird automatisch erkannt (Endpoint oder Token geaendert); danach wird auf den Neustart gewartet und das Ergebnis quittiert.</p>
+    <div class="row"><button class="primary" id="btn-save-settings">Speichern</button><span class="muted" id="save-msg"></span></div>
+  </div>
+</section>
+
+<section class="page" id="page-verlauf">
+  <h2>Verlauf <span class="muted">(zuletzt ausgefuehrte Jobs und Dateiuebertragungen, neueste zuerst)</span></h2>
+  <div class="row"><button id="btn-hist-refresh">Aktualisieren</button></div>
+  <table id="htab" class="rwd"><thead><tr><th>Ende (lokal)</th><th>Start</th><th>Dauer</th><th>Typ</th><th>Submitter</th><th>Befehl/Pfad</th><th>rc</th><th></th></tr></thead><tbody></tbody></table>
+</section>
+
+<section class="page" id="page-terminal">
+  <h2>Terminal <span class="muted">(ttyd, Port 7681 - nur Host-Zugriff via libvirt-NAT ohne DNAT)</span></h2>
+  <div class="card">
+    <p class="muted">Web-Terminal der VM (ttyd-worker.service, Login worker). ttyd lauscht nur auf 127.0.0.1:7681 in der VM und ist ausschliesslich ueber diesen authentifizierten vmadmin-Proxy (/terminal/) erreichbar; die vmadmin-Anmeldung schuetzt ihn (keine zweite Passwortabfrage).</p>
+    <iframe id="ttyd-frame" style="width:100%;height:60vh;border:1px solid #333;border-radius:6px;background:#000" title="ttyd Terminal"></iframe>
+    <div class="row"><button id="btn-ttyd-reload">Terminal neu laden</button><span class="muted">laedt das ttyd-Terminal neu (z.B. wenn es nach einem ttyd-Neustart leer bleibt)</span></div>
+  </div>
+</section>
+
+<section class="page" id="page-dienste">
+  <h2>Dienste steuern</h2>
+  <div class="card">
+    <div class="row">
+      <button id="btn-restart-agent">agent-sandbox-agent neu starten</button>
+      <button id="btn-restart-ttyd">ttyd-worker neu starten</button>
+      <span class="muted">läuft je als User worker</span>
+    </div>
+  </div>
+  <h2>systemd-Units <span class="muted">(alle Services des Workers)</span></h2>
+  <div class="card">
+    <div class="row"><button id="btn-units-refresh">Aktualisieren</button><span class="muted">start / restart / stop je Unit (sudo -n)</span></div>
+    <table id="utab" class="rwd"><thead><tr><th>Unit</th><th>Load</th><th>Active</th><th>Sub</th><th>Aktionen</th></tr></thead><tbody></tbody></table>
+  </div>
+  <h2>Agent-Journal <span class="muted">(letzte 30 Zeilen)</span></h2>
+  <div class="card">
+    <pre id="journal">Lade ...</pre>
+    <div class="row"><button id="btn-journal">Aktualisieren</button></div>
+  </div>
+</section>
+
+</main>
+
+<dialog id="dlg-hist">
+  <h3 id="dlg-hist-title">Eintrag</h3>
+  <p class="muted" id="dlg-hist-meta"></p>
+  <h4 style="margin:.4rem 0 .2rem">Befehl</h4>
+  <pre id="dlg-hist-cmd" class="mono" style="max-height:20vh;overflow-y:auto;white-space:pre-wrap"></pre>
+  <h4 style="margin:.4rem 0 .2rem">Ausgabe</h4>
+  <pre id="dlg-hist-body" class="mono" style="max-height:40vh;overflow-y:auto;white-space:pre-wrap"></pre>
+  <div class="dlgrow">
+    <button class="primary" id="dlg-hist-close">Schliessen</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-confirm">
+  <h3 id="dlg-confirm-title">Sicher?</h3>
+  <p id="dlg-confirm-text"></p>
+  <div class="dlgrow">
+    <button id="dlg-confirm-no">Abbrechen</button>
+    <button class="primary" id="dlg-confirm-yes">Ja</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-wait">
+  <h3>Bitte warten</h3>
+  <p class="muted" id="dlg-wait-msg"></p>
+</dialog>
+
+<dialog id="dlg-result">
+  <h3>Ergebnis</h3>
+  <pre class="mono" id="dlg-result-msg" style="white-space:pre-wrap;max-height:40vh;overflow-y:auto"></pre>
+  <div class="dlgrow"><button class="primary" id="dlg-result-ok">OK</button></div>
+</dialog>
+
+<div class="toast" id="toast"><span id="toast-msg"></span><button id="toast-copy" type="button" style="display:none">kopieren</button></div>
+
+<script nonce="__NONCE__">
+"use strict";
+var PW = sessionStorage.getItem("vmadminpw") || "";
+var statusTimer = null;
+var CUR_EP = "";  // aktuelles Relay-Endpoint aus /admin/api/state (Restart-Erkennung)
+function autoSecs(){
+  // Auto-Refresh-Intervall der Status-Seite: numeric updown, geclampt auf 1-30 s, in localStorage gehalten
+  var v = parseInt(document.getElementById("auto-int").value, 10);
+  if (isNaN(v)){ v = 5; }
+  v = Math.min(30, Math.max(1, v));
+  document.getElementById("auto-int").value = v;
+  try{ localStorage.setItem("vmadmin-auto-s", String(v)); }catch(e){}
+  return v;
+}
+
+function hdr(extra){ var h = {"Authorization": "Basic " + btoa("admin:" + PW)}; if (extra) { for (var k in extra) { h[k] = extra[k]; } } return h; }
+async function api(path, opts){
+  opts = opts || {};
+  opts.headers = hdr(opts.headers);
+  var r = await fetch(path, opts);
+  if (r.status === 401){ showLogin("Login fehlgeschlagen"); throw new Error("401"); }
+  if (r.status === 429){ showLogin("Gesperrt: zu viele Fehlversuche (Retry-After " + r.headers.get("Retry-After") + " s)"); throw new Error("429"); }
+  if (r.status === 503){ toast("Verwaltung deaktiviert (kein Admin-Passwort gesetzt)", 30000, "err"); throw new Error("503"); }
+  if (!r.ok){ var t = await r.text(); toast("Fehler " + r.status + ": " + t.slice(0, 1000), 30000, "err"); throw new Error(String(r.status)); }
+  return r.json();
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
+function toast(msg, ms, kind){
+  // ms optional (Fehler/Warnungen 30 s), kind "err" = rot + Kopier-Button, "warn" = gelb + Kopier-Button
+  var t = document.getElementById("toast");
+  document.getElementById("toast-msg").textContent = msg;
+  t.classList.add("show");
+  t.classList.toggle("err", kind === "err");
+  t.classList.toggle("warn", kind === "warn");
+  document.getElementById("toast-copy").style.display = kind ? "inline-block" : "none";
+  setTimeout(function(){ t.classList.remove("show"); }, ms || 2600);
+}
+async function copyToast(){
+  // Clipboard API nur in secure context - vmadmin laeuft auf http://<IP> (kein secure context),
+  // deshalb Fallback textarea + execCommand('copy') im Click-Handler (Quellen 212-213)
+  var t = document.getElementById("toast-msg").textContent;
+  try {
+    if (navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(t); toast("kopiert", 1500); return; }
+  } catch (e) {}
+  var ta = document.createElement("textarea");
+  ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.focus(); ta.select();
+  try { document.execCommand("copy"); toast("kopiert", 1500); }
+  catch (e) { toast("Kopieren nicht moeglich - bitte Text markieren", 4000, "err"); }
+  document.body.removeChild(ta);
+}
+document.getElementById("toast-copy").addEventListener("click", copyToast);
+function fmtBytes(n){
+  if (n === null || n === undefined){ return "-"; }
+  var u = ["B", "KiB", "MiB", "GiB"], i = 0, v = Number(n);
+  while (v >= 1024 && i < u.length - 1){ v /= 1024; i++; }
+  return (i ? v.toFixed(1) : v) + " " + u[i];
+}
+function fmtDur(s){
+  if (s === null || s === undefined){ return "-"; }
+  s = Number(s);
+  if (s < 60){ return s.toFixed(1) + " s"; }
+  if (s < 3600){ return Math.floor(s / 60) + " min " + Math.round(s % 60) + " s"; }
+  return Math.floor(s / 3600) + " h " + Math.round((s % 3600) / 60) + " min";
+}
+async function drawMetrics(){
+  // 51st round: CPU/RAM-Verlauf letzte 2 h als Liniengraph (canvas, kein Lib)
+  var cv = document.getElementById("metrics-graph");
+  if (!cv || !cv.getContext){ return; }
+  var d;
+  try { d = await api("/admin/api/metrics"); } catch (e) { return; }
+  var samples = d.samples || [];
+  var ctx = cv.getContext("2d");
+  var W = cv.width = cv.clientWidth * (window.devicePixelRatio || 1);
+  var H = cv.height = 190 * (window.devicePixelRatio || 1);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "#333";
+  ctx.fillStyle = "#888"; ctx.font = "10px monospace";
+  for (var gy = 0; gy <= 4; gy++){
+    var y = H * gy / 4;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    var lab = (100 - gy * 25) + "%";
+    ctx.fillText(lab, 4, y - 2);          // Skala links
+    ctx.fillText(lab, W - 26, y - 2);      // Skala rechts (54. Runde)
+  }
+  if (!samples.length){ ctx.fillStyle = "#888"; ctx.fillText("noch keine Samples", 40, 20); return; }
+  window.__metricsSamples = samples;
+  bindGraphHover("metrics-graph", function(sp){
+    return "Zeit: " + new Date(sp.ts * 1000).toLocaleTimeString() + " | CPU " + sp.cpu_pct + " % | RAM " + sp.mem_pct + " %";
+  });
+  function line(key, color){
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+    samples.forEach(function(s, i){
+      var x = W * i / Math.max(1, samples.length - 1);
+      var v = Math.max(0, Math.min(100, Number(s[key]) || 0));
+      var y = H - (v / 100) * H;
+      if (i === 0){ ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
+    });
+    ctx.stroke();
+  }
+  line("cpu_pct", "#4aa3ff");   // CPU blau
+  line("mem_pct", "#2ecc71");   // RAM gruen
+  ctx.fillStyle = "#4aa3ff"; ctx.fillText("CPU %", 6, 14);
+  ctx.fillStyle = "#2ecc71"; ctx.fillText("RAM %", 50, 14);
+  var last = samples[samples.length - 1] || {};
+  var el = document.getElementById("st-cpu");
+  if (el){ el.textContent = "CPU: " + (last.cpu_pct !== undefined ? last.cpu_pct : "?") + " % (aktueller Sample)"; }
+  // 54th round: Durchschnittswerte letzte 2 h unter dem Graphen
+  var avgEl = document.getElementById("st-avg");
+  if (avgEl && samples.length){
+    var sc = 0, sm = 0;
+    samples.forEach(function(sp){ sc += Number(sp.cpu_pct) || 0; sm += Number(sp.mem_pct) || 0; });
+    avgEl.textContent = "Ø letzte 2 h (" + samples.length + " Samples): CPU " + (sc / samples.length).toFixed(1) + " % | RAM " + (sm / samples.length).toFixed(1) + " %";
+  }
+  drawIoNetGraph(samples);  // 52nd round: IO + Netzwerk als eigene Grafik
+}
+
+function bindGraphHover(canvasId, tipFn){
+  // 54th round: Hover ueber dem Graphen zeigt Details zum genauen Sample (mousemove -> naechster Punkt)
+  var cv = document.getElementById(canvasId);
+  var tip = document.getElementById("metrics-tip");
+  if (!cv || !tip){ return; }
+  cv.onmousemove = function(ev){
+    var samples = window.__metricsSamples || [];
+    if (!samples.length){ return; }
+    var rect = cv.getBoundingClientRect();
+    var x = (ev.clientX - rect.left) * (cv.width / rect.width);
+    var i = Math.round(x / Math.max(1, cv.width) * (samples.length - 1));
+    i = Math.max(0, Math.min(samples.length - 1, i));
+    tip.style.display = "block";
+    tip.style.left = (ev.clientX + 12) + "px";
+    tip.style.top = (ev.clientY + 12) + "px";
+    tip.textContent = tipFn(samples[i]);
+  };
+  cv.onmouseleave = function(){ tip.style.display = "none"; };
+}
+
+function drawIoNetGraph(samples){
+  // 52nd round: IO (read/write) + Netz (rx/tx) in Bytes/s, auto-scale, eigene Canvas
+  var cv = document.getElementById("metrics-graph-io");
+  if (!cv || !cv.getContext){ return; }
+  var ctx = cv.getContext("2d");
+  var W = cv.width = cv.clientWidth * (window.devicePixelRatio || 1);
+  var H = cv.height = 150 * (window.devicePixelRatio || 1);
+  ctx.clearRect(0, 0, W, H);
+  var keys = [["io_read_Bps", "#f39c12"], ["io_write_Bps", "#e67e22"], ["net_rx_Bps", "#9b59b6"], ["net_tx_Bps", "#3498db"]];
+  var maxv = 1;
+  samples.forEach(function(sp){ keys.forEach(function(k){ maxv = Math.max(maxv, Number(sp[k[0]]) || 0); }); });
+  ctx.strokeStyle = "#333"; ctx.fillStyle = "#888"; ctx.font = "10px monospace";
+  for (var gy = 0; gy <= 4; gy++){
+    var y = H * gy / 4;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    var lab = fmtBytes(maxv * (1 - gy / 4)) + "/s";
+    ctx.fillText(lab, 4, y - 2); ctx.fillText(lab, W - 64, y - 2);  // Skala links + rechts
+  }
+  window.__ioSamples = samples;
+  bindGraphHover("metrics-graph-io", function(sp){
+    return "Zeit: " + new Date(sp.ts * 1000).toLocaleTimeString() + " | IO read " + fmtBytes(sp.io_read_Bps || 0) + "/s, write " + fmtBytes(sp.io_write_Bps || 0) + "/s | Netz rx " + fmtBytes(sp.net_rx_Bps || 0) + "/s, tx " + fmtBytes(sp.net_tx_Bps || 0) + "/s";
+  });
+  keys.forEach(function(k, ki){
+    ctx.strokeStyle = k[1]; ctx.lineWidth = 2; ctx.beginPath();
+    samples.forEach(function(sp, i){
+      var x = W * i / Math.max(1, samples.length - 1);
+      var y = H - (Math.max(0, Number(sp[k[0]]) || 0) / maxv) * H;
+      if (i === 0){ ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
+    });
+    ctx.stroke();
+    ctx.fillStyle = k[1]; ctx.fillText(k[0], 6 + ki * 95, 14);
+  });
+  var last = samples[samples.length - 1] || {};
+  var el = document.getElementById("st-io");
+  if (el){ el.textContent = "IO read " + fmtBytes(last.io_read_Bps || 0) + "/s, write " + fmtBytes(last.io_write_Bps || 0) + "/s | Netz rx " + fmtBytes(last.net_rx_Bps || 0) + "/s, tx " + fmtBytes(last.net_tx_Bps || 0) + "/s"; }
+  // 54th round: Durchschnitte letzte 2 h
+  var avgEl = document.getElementById("st-avg-io");
+  if (avgEl && samples.length){
+    var a = {io_read_Bps: 0, io_write_Bps: 0, net_rx_Bps: 0, net_tx_Bps: 0};
+    samples.forEach(function(sp){ Object.keys(a).forEach(function(k){ a[k] += Number(sp[k]) || 0; }); });
+    var n = samples.length;
+    avgEl.textContent = "Ø letzte 2 h (" + n + " Samples): IO read " + fmtBytes(a.io_read_Bps / n) + "/s, write " + fmtBytes(a.io_write_Bps / n) + "/s | Netz rx " + fmtBytes(a.net_rx_Bps / n) + "/s, tx " + fmtBytes(a.net_tx_Bps / n) + "/s";
+  }
+}
+function fmtTs(ts){
+  // Verlauf-Zeitstempel: unix-Sekunden (agent log_history: time.time()) -> lokal lesbar
+  // (wie relayadmin: toLocaleString, Quelle MDN Date/toLocaleString - Canvas 15. Runde)
+  var d = new Date(ts * 1000);
+  return isNaN(d.getTime()) ? String(ts) : d.toLocaleString();
+}
+function fmtUptime(s){
+  var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return (d ? d + " d " : "") + h + " h " + m + " min";
+}
+var dlgConfirm = document.getElementById("dlg-confirm");
+function showConfirm(title, text){
+  return new Promise(function(res){
+    document.getElementById("dlg-confirm-title").textContent = title;
+    document.getElementById("dlg-confirm-text").textContent = text;
+    var yes = document.getElementById("dlg-confirm-yes");
+    var no = document.getElementById("dlg-confirm-no");
+    function done(v){ dlgConfirm.close(); yes.removeEventListener("click", ok); no.removeEventListener("click", cancel); res(v); }
+    function ok(){ done(true); }
+    function cancel(){ done(false); }
+    yes.addEventListener("click", ok);
+    no.addEventListener("click", cancel);
+    dlgConfirm.showModal();
+  });
+}
+var PAGES = ["login", "status", "einstellungen", "dienste", "verlauf", "terminal"];
+function showPage(name){
+  if (name === "logout"){ logout(); return; }
+  if (!PW && name !== "login"){ showLogin(""); return; }  // ohne Login nur die Login-Seite
+  PAGES.forEach(function(p){
+    var el = document.getElementById("page-" + p);
+    if (el){ el.classList.toggle("active", p === name); }
+  });
+  document.querySelectorAll("nav button").forEach(function(b){
+    b.classList.toggle("active", b.dataset.page === name);
+  });
+  if (location.hash !== "#" + name){ location.hash = "#" + name; }
+  if (statusTimer){ clearInterval(statusTimer); statusTimer = null; }
+  if (name === "status"){ refreshStatus(); if (document.getElementById("auto").checked){ statusTimer = setInterval(refreshStatus, autoSecs() * 1000); } }
+  if (name === "dienste"){ refreshJournal(); refreshUnits(); }
+  if (name === "verlauf"){ refreshHistory(); }
+  if (name === "terminal"){ loadTerminal(); }
+}
+function pageFromHash(){
+  var h = location.hash.replace("#", "");
+  return PAGES.indexOf(h) > 0 ? h : "status";
+}
+function showLogin(msg){
+  PAGES.forEach(function(p){ document.getElementById("page-" + p).classList.toggle("active", p === "login"); });
+  document.getElementById("nav").style.display = "none";
+  document.getElementById("mode").textContent = "";
+  if (msg){ document.getElementById("loginmsg").textContent = msg; }
+}
+async function tryLogin(pw, fromSession){
+  PW = pw;
+  try {
+    var d = await api("/admin/api/state");
+    await fetch("/admin/api/login", {method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({password: pw})});  // sets the session cookie for the /terminal iframe
+    sessionStorage.setItem("vmadminpw", PW);
+    document.getElementById("nav").style.display = "";
+    document.getElementById("mode").textContent = "angemeldet (admin) · v" + (d.version || "?");
+    showPage(pageFromHash());
+    return true;
+  } catch (e){
+    if (fromSession){
+      PW = "";
+      sessionStorage.removeItem("vmadminpw");
+    }
+    return false;
+  }
+}
+async function doLogin(){ return tryLogin(document.getElementById("pw").value, false); }
+function logout(){
+  try { fetch("/admin/api/logout", {method: "POST"}); } catch (e) {}
+  sessionStorage.removeItem("vmadminpw");
+  location.hash = "";
+  location.reload();
+}
+async function refreshStatus(){
+  var d;
+  try { d = await api("/admin/api/state"); } catch (e){ return; }
+  document.getElementById("mode").textContent = "angemeldet (admin) · v" + (d.version || "?");
+  CUR_EP = d.endpoint || "";
+  document.getElementById("ep-cur").textContent = "aktuelles Endpoint: " + (CUR_EP || "-");
+  document.getElementById("st-host").textContent = d.hostname;
+  document.getElementById("st-uptime").textContent = fmtUptime(d.uptime_s);
+  document.getElementById("st-load").textContent = (d.load || []).join(" / ") || "-";
+  document.getElementById("st-kernel").textContent = d.kernel;
+  var ramPct = d.ram_total ? Math.min(100, Math.round((d.ram_total - d.ram_avail) * 100 / d.ram_total)) : 0;
+  document.getElementById("st-ram").textContent = "RAM: " + fmtBytes(d.ram_total - d.ram_avail) + " von " + fmtBytes(d.ram_total) + " belegt (" + ramPct + " %)";
+  // 51st round: Relay-Verbindung (Endpoint + LED: gruen wenn Agent aktiv + letzter Kontakt frisch)
+  document.getElementById("st-endpoint").textContent = d.endpoint || "(Platzhalter)";
+  var led = document.getElementById("relay-led");
+  var age = d.agent_last_ok_age_s;
+  var ok = d.agent === "active" && (!d.endpoint || d.endpoint.indexOf("<") === -1) && (age === null || age === undefined || age < 660);
+  led.style.background = ok ? "#2ecc71" : "#e74c3c";
+  document.getElementById("st-relay").textContent = ok
+    ? "verbunden" + (age !== null && age !== undefined ? " (letzter Kontakt vor " + Math.round(age) + " s)" : "")
+    : "KEINE Verbindung (Agent: " + d.agent + (age !== null && age !== undefined ? ", letzter Kontakt vor " + Math.round(age) + " s" : ", nie erreicht") + ")";
+  drawMetrics();  // Graph (holt /admin/api/metrics selbst)
+  var cpuLast = null;
+  var diskPct = d.disk_total ? Math.min(100, Math.round(d.disk_used * 100 / d.disk_total)) : 0;
+  document.getElementById("st-diskbar").style.width = diskPct + "%";
+  document.getElementById("st-disk").textContent = fmtBytes(d.disk_used) + " von " + fmtBytes(d.disk_total) + " belegt (" + diskPct + " %)";
+  document.getElementById("st-agent").textContent = d.agent;
+  document.getElementById("st-ttyd").textContent = d.ttyd;
+  document.getElementById("token-mask").textContent = d.token_mask
+    ? "aktuelles Token: " + d.token_mask.laenge + " Zeichen, endet auf ..." + d.token_mask.ende
+    : "aktuelles Token: keins gesetzt";
+  document.getElementById("ep-cur").textContent = d.endpoint
+    ? "aktuelles Endpoint: " + d.endpoint
+    : "aktuelles Endpoint: keins gesetzt (Platzhalter aus der cloud-init-Konfiguration)";
+  document.getElementById("status-ts").textContent = "Stand " + new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
+}
+async function saveSettings(){
+  // ein Speichern-Button fuer alle Karten; Agent-Restart wird selbst erkannt
+  var ep = document.getElementById("ep").value.trim();
+  var tok = document.getElementById("tok").value.trim();
+  var oldpw = document.getElementById("oldpw").value;
+  var newpw = document.getElementById("newpw").value;
+  var epChanged = ep !== "" && ep !== CUR_EP;
+  var tokChanged = tok !== "";
+  var pwChanged = newpw !== "";
+  var msg = document.getElementById("save-msg");
+  if (!epChanged && !tokChanged && !pwChanged){ msg.textContent = "keine Aenderung"; return; }
+  if (pwChanged && oldpw === ""){ toast("altes Passwort fehlt", 30000, "err"); return; }
+  var warnings = [];
+  msg.textContent = "speichere ...";
+  try {
+    if (epChanged){
+      var r1 = await api("/admin/api/endpoint", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({endpoint: ep}) });
+      if (r1.warning){ warnings.push(r1.warning); }
+    }
+    if (tokChanged){
+      var r2 = await api("/admin/api/token", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({token: tok}) });
+      if (r2.warning){ warnings.push(r2.warning); }
+    }
+    if (pwChanged){
+      await api("/admin/api/password", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({old: oldpw, "new": newpw}) });
+      PW = newpw;
+      sessionStorage.setItem("vmadminpw", PW);
+    }
+  } catch (e) { msg.textContent = ""; return; }  // api() hat den Fehler-Toast gezeigt
+  document.getElementById("ep").value = "";
+  document.getElementById("tok").value = "";
+  document.getElementById("oldpw").value = "";
+  document.getElementById("newpw").value = "";
+  msg.textContent = "";
+  var restartNeeded = epChanged || tokChanged;  // Agent liest Endpoint/Token nur beim Start
+  if (restartNeeded){
+    await waitAgentRestart(warnings);
+  } else {
+    toast("Gespeichert (kein Agent-Neustart nötig)" + (warnings.length ? " - WARNUNG: " + warnings.join(" | ") : ""));
+  }
+  refreshStatus();
+}
+async function waitAgentRestart(warnings){
+  // Dialog: auf agent=active warten (max 30 s), dann Ergebnis quittieren (OK)
+  var dlg = document.getElementById("dlg-wait");
+  document.getElementById("dlg-wait-msg").textContent = "Agent wird neu gestartet - warte auf Status 'active' (max 30 s) ...";
+  dlg.showModal();
+  var active = false, waited = 0;
+  while (waited < 30){
+    await new Promise(function(r){ setTimeout(r, 1000); });
+    waited++;
+    try {
+      var d = await api("/admin/api/state");
+      if (d.agent === "active"){ active = true; break; }
+    } catch (e) {}
+  }
+  dlg.close();
+  var msg = (active ? "Agent ist wieder aktiv (nach " + waited + " s)." : "Agent meldet nach 30 s noch nicht 'active' - bitte Status/Journal pruefen.")
+            + (warnings.length ? "\nWARNUNG: " + warnings.join("\n") : "");
+  document.getElementById("dlg-result-msg").textContent = msg;
+  document.getElementById("dlg-result").showModal();
+}
+async function restartService(unit){
+  var ok = await showConfirm("Neustart", unit + " neu starten?");
+  if (!ok){ return; }
+  await api("/admin/api/service", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({unit: unit}) });
+  toast(unit + " neu gestartet");
+  refreshStatus();
+}
+async function refreshJournal(){
+  var d;
+  try { d = await api("/admin/api/journal"); } catch (e){ return; }
+  document.getElementById("journal").textContent = d.log || "(leer)";
+}
+async function refreshHistory(){
+  var d;
+  try { d = await api("/admin/api/history"); } catch (e){ return; }
+  var tb = document.querySelector("#htab tbody");
+  tb.innerHTML = "";
+  (d.entries || []).slice().reverse().forEach(function(en){
+    var tr = document.createElement("tr");
+    var isFile = en.type === "file";
+    var label = isFile ? (en.dir === "in" ? "FETCH " : "SEND ") + (en.path || "") : (en.cmd || "");
+    if (label.length > 80){ label = label.slice(0, 80) + "..."; }
+    tr.innerHTML = "<td>" + fmtTs(en.ts) + "</td><td>" + fmtTs(en.start_ts) + "</td><td>" + fmtDur(en.duration_s) + "</td><td>" + (isFile ? "Datei " + (en.dir === "in" ? "ein" : "aus") : "Job") + "</td><td>" + esc(en.submitter || "?") + "</td><td class='mono'>" + esc(label) + "</td><td>" + (en.rc === null || en.rc === undefined ? "-" : en.rc) + "</td>";
+    var td = document.createElement("td");
+    var b = document.createElement("button"); b.textContent = "Voll";
+    b.addEventListener("click", function(){ showHist(en); });
+    td.appendChild(b); tr.appendChild(td);
+    tb.appendChild(tr);
+  });
+}
+function showHist(en){
+  document.getElementById("dlg-hist-title").textContent = (en.type === "file" ? "Dateiuebertragung " : "Job ") + (en.id || "");
+  document.getElementById("dlg-hist-meta").textContent = "Submitter: " + (en.submitter || "?") + " | rc: " + (en.rc === null || en.rc === undefined ? "-" : en.rc) + " | Start: " + fmtTs(en.start_ts) + " | Dauer: " + fmtDur(en.duration_s) + (en.out_bytes !== undefined ? " | out: " + en.out_bytes + " B" : "") + (en.path ? " | Pfad: " + en.path : "");
+  // 54th round: Detailansicht - voller Befehl UND Ausgabe je in eigenem pre-Element
+  document.getElementById("dlg-hist-cmd").textContent = en.cmd || en.path || "(kein Befehl)";
+  document.getElementById("dlg-hist-body").textContent = (en.output !== undefined && en.output !== null && en.output !== "" ? en.output : "(kein Output)");
+  document.getElementById("dlg-hist").showModal();
+}
+document.getElementById("dlg-hist-close").addEventListener("click", function(){ document.getElementById("dlg-hist").close(); });
+document.getElementById("btn-hist-refresh").addEventListener("click", refreshHistory);
+var ttydTimer = null;
+function loadTerminal(){
+  // ttyd erst laden, wenn der Dienst active ist (sonst 404/WS-Fehler bis zum Reload)
+  var f = document.getElementById("ttyd-frame");
+  if (f.dataset.loaded === "1"){ return; }
+  api("/admin/api/state").then(function(d){
+    if (d.ttyd === "active"){ f.dataset.loaded = "1"; f.src = "/terminal/"; }
+    else {
+      f.srcdoc = "<p style='color:#aaa;padding:1rem'>ttyd startet noch - bitte warten ...</p>";
+      if (!ttydTimer){
+        ttydTimer = setInterval(function(){
+          api("/admin/api/state").then(function(d2){
+            if (d2.ttyd === "active"){ clearInterval(ttydTimer); ttydTimer = null; f.dataset.loaded = "1"; f.src = "/terminal/"; }
+          }).catch(function(){});
+        }, 2000);
+      }
+    }
+  }).catch(function(){});
+}
+document.getElementById("btn-ttyd-reload").addEventListener("click", function(){
+  var f = document.getElementById("ttyd-frame");
+  f.dataset.loaded = "1";
+  f.src = "/terminal/?t=" + Date.now();  // cache-bust
+});
+function silenceTtydConsole(){
+  // ttyd-eigenes Client-JS loggt in die Browser-Konsole; das iframe ist same-origin
+  // (/terminal/* wird vom vmadmin-Proxy ausgeliefert) -> Konsole des iframe stummschalten
+  // (MDN Same-Origin-Policy: bei gleicher Origin darf der Parent auf contentWindow zugreifen)
+  try {
+    var cw = document.getElementById("ttyd-frame").contentWindow;
+    if (cw && cw.console){
+      ["log", "info", "warn", "debug", "error"].forEach(function(m){
+        try{ cw.console[m] = function(){}; }catch(e){}
+      });
+    }
+  } catch (e) {}
+}
+document.getElementById("ttyd-frame").addEventListener("load", silenceTtydConsole);
+setTimeout(silenceTtydConsole, 2500);  // ttyd loggt z.B. nach dem WS-Aufbau erneut
+document.getElementById("btn-login").addEventListener("click", doLogin);
+document.getElementById("pw").addEventListener("keydown", function(e){ if (e.key === "Enter"){ doLogin(); } });
+document.getElementById("btn-status-refresh").addEventListener("click", refreshStatus);
+document.getElementById("auto").addEventListener("change", function(){
+  if (statusTimer){ clearInterval(statusTimer); statusTimer = null; }
+  if (document.getElementById("auto").checked && document.getElementById("page-status").classList.contains("active")){
+    statusTimer = setInterval(refreshStatus, autoSecs() * 1000);
+  }
+});
+document.getElementById("auto-int").addEventListener("change", function(){
+  if (statusTimer){ clearInterval(statusTimer); statusTimer = null; }
+  if (document.getElementById("auto").checked && document.getElementById("page-status").classList.contains("active")){
+    statusTimer = setInterval(refreshStatus, autoSecs() * 1000);
+  }
+});
+(function(){
+  var s = null;
+  try{ s = localStorage.getItem("vmadmin-auto-s"); }catch(e){}
+  if (s){ var v = parseInt(s, 10); if (!isNaN(v)){ document.getElementById("auto-int").value = Math.min(30, Math.max(1, v)); } }
+})();
+document.getElementById("btn-save-settings").addEventListener("click", saveSettings);
+document.getElementById("dlg-result-ok").addEventListener("click", function(){ document.getElementById("dlg-result").close(); });
+async function vmUpdate(){
+  // Update komplett in der VM via vm-bootstrap (POST /admin/api/update ruft die Binary auf); nur anstossen
+  var ok = await showConfirm("Update starten", "Worker-Dateien aus dem Repo laden, installieren und agent + vm-admin neu starten?");
+  if (!ok){ return; }
+  var msg = document.getElementById("vm-update-msg");
+  msg.textContent = "starte ...";
+  try {
+    var r = await api("/admin/api/update", { method: "POST", headers: {"Content-Type": "application/json"}, body: "{}" });
+    msg.textContent = r.ok ? ("ok: " + (r.detail || "") + " - vm-admin startet in 2 s neu, Seite lädt gleich neu ...") : ("fehlgeschlagen: " + (r.detail || ""));
+    if (r.ok){ setTimeout(function(){ location.reload(); }, 6000); }
+  } catch (e) { msg.textContent = "Fehler: " + e; }
+}
+document.getElementById("btn-vm-update").addEventListener("click", vmUpdate);
+async function refreshUnits(){
+  var d;
+  try { d = await api("/admin/api/units"); } catch (e) { return; }
+  var tb = document.querySelector("#utab tbody");
+  tb.innerHTML = "";
+  (d.units || []).forEach(function(u){
+    var tr = document.createElement("tr");
+    var act = u.active === "active" ? "green" : (u.active === "failed" ? "#e74c3c" : "#999");
+    tr.innerHTML = "<td class='mono'>" + esc(u.unit) + "</td><td>" + esc(u.load) + "</td>" +
+      "<td style='color:" + act + "'>" + esc(u.active) + "</td><td>" + esc(u.sub) + "</td>";
+    var td = document.createElement("td");
+    ["start", "restart", "stop"].forEach(function(a){
+      var b = document.createElement("button");
+      b.textContent = a; b.style.marginRight = "4px";
+      b.addEventListener("click", function(){ unitAction(u.unit, a); });
+      td.appendChild(b);
+    });
+    tr.appendChild(td);
+    tb.appendChild(tr);
+  });
+}
+async function unitAction(unit, action){
+  var warn = (unit === "vm-admin.service" && action === "restart") ? " - ACHTUNG: diese UI startet dann neu!" : "";
+  var ok = await showConfirm(action + " " + unit, "systemctl " + action + " " + unit + "?" + warn);
+  if (!ok){ return; }
+  try {
+    var r = await api("/admin/api/service", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({unit: unit, action: action}) });
+    toast(r.ok ? (unit + ": " + action + " ok") : ("Fehler: " + (r.detail || "")), r.ok ? 5000 : 30000, r.ok ? "" : "err");
+  } catch (e) {}
+  refreshUnits();
+}
+document.getElementById("btn-units-refresh").addEventListener("click", refreshUnits);
+document.getElementById("btn-restart-agent").addEventListener("click", function(){ unitAction("agent-sandbox-agent.service", "restart"); });
+document.getElementById("btn-restart-ttyd").addEventListener("click", function(){ unitAction("ttyd-worker.service", "restart"); });
+document.getElementById("btn-journal").addEventListener("click", refreshJournal);
+document.querySelectorAll("nav button").forEach(function(b){ b.addEventListener("click", function(){ showPage(b.dataset.page); }); });
+window.addEventListener("hashchange", function(){ if (PW){ showPage(pageFromHash()); } });
+if (PW){ tryLogin(PW, true); } else { showLogin(""); }
+</script>
+</body>
+</html>
+"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "vmadmin"
+
+    def log_message(self, fmt, *args):
+        pass  # no access log in journal
+
+    def _peer(self):
+        return self.client_address[0] if self.client_address else "?"
+
+    def _send(self, code, body=b"", ctype="application/json", extra=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _send_json(self, code, obj, extra=None):
+        self._send(code, json.dumps(obj, ensure_ascii=True), "application/json", extra)
+
+    def _admin_page(self):
+        nonce = secrets.token_urlsafe(16)
+        html = HTML.replace("__NONCE__", nonce)
+        csp = ("default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'unsafe-inline'; "
+               "connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+        self._send(200, html, "text/html; charset=utf-8", {"Content-Security-Policy": csp})
+
+    def _authed(self):
+        # session cookie first (iframe /terminal/ cannot send Authorization), then header
+        if session_valid(session_token_from_headers(self.headers)):
+            return True
+        code, headers = check_admin(self.headers.get("Authorization"), self._peer())
+        if code is not None:
+            self._send_json(code, {"error": "nicht angemeldet" if code == 401 else "gesperrt"}, headers)
+            return False
+        return True
+
+    def _proxy_terminal(self):
+        # ttyd lauscht nur auf 127.0.0.1:TTYD_PORT (ttyd -i 127.0.0.1) - erreichbar
+        # ausschliesslich ueber diesen Proxy, der das vmadmin-Login verlangt.
+        # ttyd laeuft mit -b /terminal (base-path), d.h. index /terminal/ und
+        # websocket /terminal/ws (ttyd.1); der Proxy reicht /terminal/* 1:1 durch
+        # (HTTP komplett, WS nach dem 101-Head bidirektional raw).
+        if not self._authed():
+            return
+        is_ws = "websocket" in (self.headers.get("Upgrade") or "").lower()
+        try:
+            up = socket.create_connection(("127.0.0.1", TTYD_PORT), timeout=10)
+        except OSError:
+            self._send_json(502, {"error": "ttyd nicht erreichbar (127.0.0.1:%d) - ttyd-worker aktiv?" % TTYD_PORT})
+            return
+        req_lines = ["GET %s HTTP/1.1" % self.path, "Host: 127.0.0.1:%d" % TTYD_PORT]
+        for k, v in self.headers.items():
+            lk = k.lower()
+            if lk in ("host", "content-length"):
+                continue
+            if lk == "connection":
+                v = "Upgrade" if is_ws else "close"
+            req_lines.append("%s: %s" % (k, v))
+        up.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("utf-8"))
+        self.close_connection = True
+        if not is_ws:
+            try:
+                while True:
+                    d = up.recv(65536)
+                    if not d:
+                        break
+                    self.connection.sendall(d)
+            except OSError:
+                pass
+            finally:
+                up.close()
+            return
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = up.recv(4096)
+            if not chunk:
+                up.close()
+                self._send_json(502, {"error": "ttyd antwortet nicht auf WS-Upgrade"})
+                return
+            head += chunk
+        head_part, _, rest = head.partition(b"\r\n\r\n")
+        self.connection.sendall(head_part + b"\r\n\r\n")
+
+        def relay(src, dst, seed=b""):
+            try:
+                if seed:
+                    dst.sendall(seed)
+                while True:
+                    d = src.read1(65536) if hasattr(src, "read1") else src.recv(65536)
+                    if not d:
+                        break
+                    dst.sendall(d)
+            except OSError:
+                pass
+            finally:
+                try:
+                    dst.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+
+        t = threading.Thread(target=relay, args=(up, self.connection, rest), daemon=True)
+        t.start()
+        relay(self.rfile, up)  # blockiert bis der Client trennt
+        try:
+            up.close()
+        except OSError:
+            pass
+
+    def do_GET(self):
+        if self.path == "/terminal" or self.path.startswith("/terminal/"):
+            self._proxy_terminal()
+            return
+        if self.path == "/admin":
+            self._admin_page()
+            return
+        if self.path.startswith("/admin/api/"):
+            if not self._authed():
+                return
+            if self.path == "/admin/api/history":
+                entries = []
+                try:
+                    with open(HISTORY_FILE, encoding="utf-8") as f:
+                        lines = f.readlines()
+                    for ln in lines[-HISTORY_SHOWN:]:
+                        try:
+                            entries.append(json.loads(ln))
+                        except ValueError:
+                            pass
+                except OSError:
+                    pass
+                self._send_json(200, {"entries": entries})
+                return
+            if self.path == "/admin/api/metrics":
+                # 51st round: CPU/RAM-Ring des Agents (alle 5 s, letzte 2 h) fuer den Status-Graphen
+                samples = []
+                try:
+                    with open(METRICS_FILE, encoding="utf-8") as f:
+                        for ln in f:
+                            try:
+                                samples.append(json.loads(ln))
+                            except ValueError:
+                                pass
+                except OSError:
+                    pass
+                self._send_json(200, {"samples": samples, "interval_s": 5, "max": 1440})
+                return
+            if self.path == "/admin/api/units":
+                # 51st round: systemd-Units des Workers mit Status (Dienste-Seite)
+                r = run(["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"], sudo=True)
+                units = []
+                for ln in (r.stdout or "").splitlines():
+                    parts = ln.split(None, 4)
+                    if len(parts) >= 4:
+                        units.append({"unit": parts[0], "load": parts[1], "active": parts[2], "sub": parts[3],
+                                      "description": parts[4] if len(parts) > 4 else ""})
+                self._send_json(200 if r.returncode == 0 else 500,
+                                {"units": units[:300], "ok": r.returncode == 0})
+                return
+            if self.path == "/admin/api/state":
+                try:
+                    self._send_json(200, read_state())
+                except Exception as e:
+                    self._send_json(500, {"error": str(e)})
+                return
+            if self.path.startswith("/admin/api/journal"):
+                q = dict(pp.split("=", 1) for pp in urlsplit(self.path).query.split("&") if "=" in pp)
+                unit = q.get("unit", AGENT_SERVICE + ".service")
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+(\.service)?", unit):
+                    self._send_json(422, {"error": "ungueltige Unit"}); return
+                r = run(["journalctl", "-n", "30", "-u", unit, "--no-pager", "-o", "short"], sudo=True)
+                self._send_json(200 if r.returncode == 0 else 500,
+                                {"log": r.stdout if r.returncode == 0 else r.stderr.strip()})
+                return
+            self._send_json(404, {"error": "unbekannter Endpunkt"})
+            return
+        self._send(404, b'{"error": "nur /admin"}')
+
+    def _body_json(self):
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            if n > MAX_BODY:
+                self._send_json(413, {"error": "Body zu gross (>1 MiB)"})
+                self.close_connection = True
+                return None
+            return json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
+        except (ValueError, UnicodeDecodeError):
+            return None
+
+    def do_POST(self):
+        if not self.path.startswith("/admin/api/"):
+            self._send(404, b'{"error": "nur /admin/api"}')
+            return
+        if self.path == "/admin/api/login":
+            # password in the body (the browser cannot send a challenge-based header here);
+            # sets the session cookie so the /terminal iframe is authenticated too
+            data = self._body_json()
+            peer = self._peer()
+            rem = lockout_remaining(peer)
+            if rem > 0:
+                self._send_json(429, {"error": "gesperrt"}, {"Retry-After": str(int(rem) + 1)})
+                return
+            stored = stored_admin_hash()
+            pw = data.get("password") if isinstance(data, dict) else None
+            ok = stored is not None and isinstance(pw, str) \
+                and secrets.compare_digest(sha256_hex(pw).encode(), stored.encode())
+            if not ok:
+                register_fail(peer)
+                time.sleep(0.5)
+                self._send_json(401, {"error": "falsches Passwort"})  # no WWW-Authenticate (round 14)
+                return
+            clear_fails(peer)
+            token = create_session()
+            self._send_json(200, {"ok": True}, {
+                "Set-Cookie": "%s=%s; Path=/; HttpOnly; SameSite=Lax; Max-Age=%d"
+                              % (SESSION_COOKIE, token, SESSION_TTL)})
+            return
+        if self.path == "/admin/api/logout":
+            tok = session_token_from_headers(self.headers)
+            if tok:
+                drop_session(tok)
+            self._send_json(200, {"ok": True}, {
+                "Set-Cookie": "%s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" % SESSION_COOKIE})
+            return
+        if not self._authed():
+            return
+        data = self._body_json()
+        if data is None:
+            return  # 413/ungueltig wurde schon beantwortet
+        if not isinstance(data, dict):
+            self._send_json(400, {"error": "JSON-Body fehlt"})
+            return
+        try:
+            if self.path == "/admin/api/token" and "token" in data:
+                if not validate_token(data["token"]):
+                    self._send_json(422, {"error": "Token ungültig (8-128 ASCII-Zeichen, ohne Whitespace)"})
+                    return
+                try:
+                    write_atomic(TOKEN_FILE, data["token"] + "\n")
+                except Exception as e:
+                    self._send_json(500, {"error": "Token konnte nicht geschrieben werden (%s): %s" % (TOKEN_FILE, e)})
+                    return
+                rc, detail = restart_agent()
+                # Schreiben hat geklappt -> 200; Restart-Fehler als warning mit Diagnose (nicht als 500)
+                resp = {"ok": True}
+                if rc != 0:
+                    resp["warning"] = "Token gespeichert, aber Agent-Neustart fehlgeschlagen (rc=%d): %s" % (rc, detail)
+                self._send_json(200, resp)
+                return
+            if self.path == "/admin/api/endpoint" and "endpoint" in data:
+                if not validate_endpoint(data["endpoint"]):
+                    self._send_json(422, {"error": "Endpoint ungültig (https://-URL, 8-200 ASCII-Zeichen, ohne Whitespace)"})
+                    return
+                try:
+                    write_atomic(ENDPOINT_FILE, data["endpoint"] + "\n")
+                except Exception as e:
+                    self._send_json(500, {"error": "Endpoint konnte nicht geschrieben werden (%s): %s" % (ENDPOINT_FILE, e)})
+                    return
+                rc, detail = restart_agent()
+                resp = {"ok": True}
+                if rc != 0:
+                    resp["warning"] = "Endpoint gespeichert, aber Agent-Neustart fehlgeschlagen (rc=%d): %s" % (rc, detail)
+                self._send_json(200, resp)
+                return
+            if self.path == "/admin/api/password/reset" and "new" in data:
+                # 53rd round: Reset OHNE altes Passwort, aber NUR vom Host-Gateway
+                # (virbr0-IP 192.168.122.1) - vm-install.sh --reset-admin-password nutzt das.
+                peer = self.client_address[0] if self.client_address else ""
+                if peer != "192.168.122.1":
+                    self._send_json(403, {"error": "Reset ohne altes Passwort nur vom Host-Gateway erlaubt"})
+                    return
+                new = str(data.get("new") or "")
+                if not 8 <= len(new) <= 128:
+                    self._send_json(422, {"error": "neues Passwort: 8-128 Zeichen"})
+                    return
+                write_atomic(ADMIN_HASH_FILE, sha256_hex(new) + "\n")
+                self._send_json(200, {"ok": True})
+                return
+            if self.path == "/admin/api/password" and "old" in data and "new" in data:
+                stored = stored_admin_hash()
+                if not stored or not secrets.compare_digest(sha256_hex(data["old"]).encode(), stored.encode()):
+                    self._send_json(403, {"error": "aktuelles Passwort falsch"})
+                    return
+                if not validate_admin_pw(data["new"]):
+                    self._send_json(422, {"error": "neues Passwort ungültig (8-128 druckbare Zeichen)"})
+                    return
+                write_atomic(ADMIN_HASH_FILE, sha256_hex(data["new"]) + "\n")
+                self._send_json(200, {"ok": True})
+                return
+            if self.path == "/admin/api/update":
+                # 48. Runde: Update komplett in der VM, aber in EIGENER Binary ausgelagert:
+                # API ruft nur noch /usr/local/bin/vm-bootstrap update [domain] auf
+                # (vm-bootstrap installiert/aktualisiert ALLES in der VM; vm-admin-Restart
+                # macht es selbst detached -> Antwort bricht nicht ab, kein curl (52)).
+                domain = data.get("domain") if isinstance(data, dict) else None
+                if domain is not None and not validate_endpoint(domain):
+                    self._send_json(422, {"error": "domain ungueltig (https-URL)"}); return
+                argv = ["/usr/local/bin/vm-bootstrap", "update"] + ([domain] if domain else [])
+                r = run(argv, sudo=True)
+                out = (r.stdout + r.stderr).strip()
+                detail = "\n".join(out.splitlines()[-20:])
+                self._send_json(200 if r.returncode == 0 else 500, {"ok": r.returncode == 0, "detail": detail})
+                return
+            if self.path == "/admin/api/service" and "unit" in data:
+                # 51st round: start|restart|stop fuer beliebige *.service-Unit (Dienste-Seite);
+                # kompatibel zu alt {unit} ohne action -> restart
+                unit = data["unit"]
+                action = data.get("action", "restart")
+                if not re.fullmatch(r"[A-Za-z0-9_.@-]+\.service", unit or ""):
+                    self._send_json(422, {"error": "unit muss *.service sein"})
+                    return
+                if action not in ("start", "restart", "stop"):
+                    self._send_json(422, {"error": "action muss start|restart|stop sein"})
+                    return
+                try:
+                    r = run(["systemctl", action, unit], sudo=True)
+                except Exception as e:
+                    self._send_json(500, {"ok": False, "unit": unit, "detail": str(e)})
+                    return
+                detail = "" if r.returncode == 0 else (r.stderr.strip() or r.stdout.strip())
+                self._send_json(200 if r.returncode == 0 else 500,
+                                {"ok": r.returncode == 0, "unit": unit, "action": action, "detail": detail})
+                return
+            self._send_json(422, {"error": "unbekannter Endpunkt oder Feld"})
+        except Exception as e:
+            self._send_json(500, {"error": str(e)})
+
+
+def main():
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

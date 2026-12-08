@@ -1,0 +1,1034 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sandbox-relay Verwaltung</title>
+<style>
+:root{
+  --bg:#0f1216;--panel:#171b21;--panel2:#1d222a;--line:#2a313b;--text:#e6e9ee;
+  --muted:#8b94a1;--acc:#4da3ff;--acc2:#7ee2b8;--warn:#ffb454;--err:#ff6b6b;
+  --queued:#3d4450;--running:#7a5d00;--paused:#7a3a1f;--done:#1e5c38;--radius:10px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,sans-serif}
+a{color:var(--acc)}
+code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85em}
+header{display:flex;flex-wrap:wrap;gap:.8rem;align-items:center;padding:.7rem 1.2rem;
+  background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:1.05rem;margin:0;font-weight:650;letter-spacing:.02em}
+header h1 span{color:var(--acc)}
+nav{display:flex;gap:.35rem;flex-wrap:wrap;margin-left:auto}
+nav button{border:1px solid transparent;background:none;color:var(--muted);padding:.4rem .8rem;
+  border-radius:8px;cursor:pointer;font-size:.9rem}
+nav button.active{color:var(--text);background:var(--panel2);border-color:var(--line)}
+nav button:hover{color:var(--text)}
+main{max-width:1080px;margin:1.2rem auto 4rem;padding:0 1.2rem}
+section.page{display:none}
+section.page.active{display:block}
+h2{font-size:1.15rem;margin:1.4rem 0 .5rem}
+h3{font-size:1rem;margin:1rem 0 .3rem;color:var(--acc2)}
+.muted{color:var(--muted);font-size:.85rem}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:1rem 1.2rem;margin:.5rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem;margin:.6rem 0 1rem}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:.8rem 1rem}
+.stat b{display:block;font-size:1.4rem;font-weight:650}
+.stat small{color:var(--muted)}
+.bar{height:10px;background:var(--panel2);border-radius:6px;overflow:hidden;margin:.3rem 0 .2rem}
+.bar div{height:100%;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .4s}
+table{border-collapse:collapse;width:100%;margin:.4rem 0 1rem;font-size:.88rem}
+th,td{border-bottom:1px solid var(--line);padding:.42rem .55rem;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;white-space:nowrap}
+tr:hover td{background:rgba(77,163,255,.05)}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);color:var(--text);
+  border-radius:8px;padding:.45rem .6rem;font-size:.9rem}
+input:focus,select:focus{outline:none;border-color:var(--acc)}
+button{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;
+  padding:.4rem .8rem;cursor:pointer;font-size:.88rem}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#08121f;font-weight:600}
+button.primary:hover{filter:brightness(1.1)}
+button.danger:hover{border-color:var(--err);color:var(--err)}
+.badge{display:inline-block;padding:.05rem .5rem;border-radius:999px;font-size:.78rem;font-weight:600}
+.queued{background:var(--queued)}.running{background:var(--running)}
+.paused{background:var(--paused)}.done{background:var(--done)}
+#tokbox{background:var(--panel2);border:1px solid var(--warn);border-radius:var(--radius);
+  padding:.8rem 1rem;margin:.6rem 0;white-space:pre-wrap;word-break:break-all}
+#login{max-width:420px;margin:8vh auto}
+#login .card{display:grid;gap:.7rem}
+#login input{width:100%}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:var(--radius);
+  padding:1.2rem 1.4rem;max-width:520px;width:92vw}
+dialog pre{max-height:30vh;overflow:auto}
+dialog::backdrop{background:rgba(5,8,12,.7)}
+dialog h3{margin:0 0 .6rem;color:var(--acc2)}
+dialog p{margin:.2rem 0 .8rem}
+.dlgrow{display:flex;gap:.6rem;justify-content:flex-end;margin-top:1rem}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:1.4rem;background:var(--panel2);
+  border:1px solid var(--acc);border-radius:8px;padding:.5rem 1rem;opacity:0;transition:opacity .3s;z-index:9}
+.toast.show{opacity:1}
+dl.doc{margin:.4rem 0}
+dl.doc dt{color:var(--acc);font-weight:600;margin-top:.55rem}
+dl.doc dd{margin:.1rem 0 0 0;color:var(--text)}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:.7rem .9rem;
+  overflow-x:auto;font-size:.82rem}
+.row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.spacer{flex:1}
+label.field{display:block;margin:.4rem 0}
+label.field input{width:100%}
+kbd{background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:.05rem .4rem;font-size:.8em}
+/* ---------- Responsive (sechzehnte Runde): Tabellen werden auf schmalen Screens ----------
+   zum Karten-Layout: Zelle = Zeile mit Label aus data-label (CSS-Tricks "Responsive Data Table
+   Roundup": "make each cell its own line. Each of those lines is labeled with a pseudo element ...
+   does not require horizontal scrolling"; Labels via data-*-Attribut + attr()). */
+nav{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+nav button{white-space:nowrap}
+table.rwd{overflow-wrap:anywhere}
+table.rwd td.cmdcell{font-size:.8rem}
+@media (max-width:720px){
+  header{padding:.55rem .8rem;gap:.5rem}
+  header h1{font-size:1rem}
+  main{padding:0 .8rem;margin-top:.8rem}
+  .grid{grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.5rem}
+  table.rwd,table.rwd tbody,table.rwd tr,table.rwd td,table.rwd th{display:block}
+  table.rwd thead{display:none}
+  table.rwd{border:1px solid var(--line);border-radius:var(--radius);padding:.3rem .5rem;background:var(--panel)}
+  table.rwd tr{border:1px solid var(--line);border-radius:8px;padding:.25rem .5rem;margin:.5rem 0}
+  table.rwd tr:last-child{margin-bottom:0}
+  table.rwd td{display:flex;justify-content:space-between;align-items:baseline;gap:.6rem;
+    border-bottom:1px dashed var(--line);padding:.3rem .1rem;text-align:right;overflow-wrap:anywhere}
+  table.rwd td:last-child{border-bottom:none}
+  table.rwd td::before{content:attr(data-label);color:var(--muted);text-align:left;font-weight:600;flex:1}
+  table.rwd td .btnrow{display:flex;gap:.4rem;flex-wrap:wrap;justify-content:flex-end}
+  dialog{width:94vw;max-width:94vw;max-height:88vh}
+  .dlgrow{flex-wrap:wrap}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>sandbox-relay <span>Verwaltung</span></h1>
+  <div class="muted" id="mode"></div>
+  <nav id="nav">
+    <button data-page="status">Status</button>
+    <button data-page="tokens">Tokens</button>
+    <button data-page="jobs">Jobs</button>
+    <button data-page="dateien">Dateien</button>
+    <button data-page="audit">Protokoll</button>
+    <button data-page="api">API-Doku</button>
+    <button data-page="einstellungen">Einstellungen</button>
+    <button data-page="logout">Logout</button>
+  </nav>
+</header>
+
+<main>
+
+<section class="page" id="page-login">
+  <div class="card" id="login">
+    <h2 style="margin-top:0">Login</h2>
+    <p class="muted" id="loginmsg"></p>
+    <label>Nutzername <input id="user" placeholder="Nutzername" value="admin" autocomplete="username"></label>
+    <label>Passwort <input type="password" id="pw" placeholder="Passwort" autocomplete="current-password"></label>
+    <button class="primary" id="btn-login">Anmelden</button>
+  </div>
+</section>
+
+<section class="page" id="page-status">
+  <h2>Status</h2>
+  <div class="row">
+    <label class="row" style="gap:.35rem"><input type="checkbox" id="auto" checked> Auto-Refresh alle <input type="number" id="auto-int" min="1" max="30" value="5" style="width:4.5em"> s</label>
+    <button id="btn-status-refresh">Aktualisieren</button>
+    <span class="muted" id="status-ts"></span>
+  </div>
+  <div class="grid">
+    <div class="stat"><b id="st-workers">-</b><small>Workers</small></div>
+    <div class="stat"><b id="st-submitters">-</b><small>Submitters</small></div>
+    <div class="stat"><b id="st-jobs">-</b><small>Jobs im Store</small></div>
+    <div class="stat"><b id="st-files">-</b><small>Dateien im Store</small></div>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Speicherbudget (Output + Dateien) - Verlauf letzte 2 h <span class="muted">(Sample alle 5 s)</span></h3>
+    <canvas id="budget-graph" style="width:100%;height:180px;border:1px solid var(--line);border-radius:6px"></canvas>
+    <div id="budget-tip" style="display:none;position:fixed;pointer-events:none;background:#111;border:1px solid #555;border-radius:6px;padding:.3rem .5rem;font-size:.8rem;z-index:9"></div>
+    <p class="muted" id="st-budget"></p>
+    <p class="muted" id="st-budget-avg"></p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Verbundene Worker</h3>
+    <table id="workerstab" class="rwd"><thead><tr><th>Name</th><th>ID</th><th>letzter Kontakt (vor)</th><th>Long-Polls offen</th><th>Online</th></tr></thead><tbody></tbody></table>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Konfiguration</h3>
+    <p class="muted">erledigte Jobs je Submitter angezeigt: <span id="st-exec" class="mono"></span></p>
+  </div>
+</section>
+
+<section class="page" id="page-tokens">
+  <h2>Workers <span class="muted">(VM-Agenten)</span></h2>
+  <div class="row"><button class="primary" id="btn-addw">Worker anlegen</button></div>
+  <table id="wtab" class="rwd"><thead><tr><th>Name</th><th>ID</th><th>angelegt</th><th>Aktionen</th></tr></thead><tbody></tbody></table>
+  <h2>Submitters <span class="muted">(Absender, je einem Worker zugeordnet)</span></h2>
+  <div class="row"><button class="primary" id="btn-adds">Submitter anlegen</button></div>
+  <table id="stab" class="rwd"><thead><tr><th>Name</th><th>ID</th><th>Worker</th><th>angelegt</th><th>Aktionen</th></tr></thead><tbody></tbody></table>
+  <div id="tokbox" hidden></div>
+</section>
+
+<section class="page" id="page-jobs">
+  <h2>Jobs je Submitter</h2>
+  <div class="row"><button id="btn-jobs-refresh">Aktualisieren</button></div>
+  <div id="jobtabs" class="row" style="flex-wrap:wrap;gap:.3rem;margin:.4rem 0"></div>
+  <div id="jobs"></div>
+</section>
+
+<section class="page" id="page-dateien">
+  <h2>Dateien je Submitter</h2>
+  <p class="muted">queued: Inhalt per Dialog vollständig sichtbar; übertragen: nur Pfad (Deckel wie bei Jobs: <span id="file-deckel" class="mono"></span>).</p>
+  <div class="row"><button id="btn-files-refresh">Aktualisieren</button></div>
+  <div id="filetabs" class="row" style="flex-wrap:wrap;gap:.3rem;margin:.4rem 0"></div>
+  <div id="files"></div>
+</section>
+
+<section class="page" id="page-audit">
+  <h2>Protokoll <span class="muted">(Audit, neueste zuerst)</span></h2>
+  <div class="row">
+    <label class="row" style="gap:.35rem">Zeilen
+      <select id="audit-limit"><option>10</option><option selected>50</option><option>100</option><option>200</option></select>
+    </label>
+    <button id="btn-audit-refresh">Aktualisieren</button>
+  </div>
+  <table id="atab" class="rwd"><thead><tr><th>Zeit (lokal)</th><th>Ereignis</th><th>Details</th></tr></thead><tbody></tbody></table>
+</section>
+
+<section class="page" id="page-api">
+  <h2>API-Dokumentation</h2>
+  <p class="muted">Inhalt aus <span class="mono">GET /admin/api/usage</span> - dieselbe Struktur wie <span class="mono">GET /usage</span> des Relays.</p>
+  <div id="apidoc"><p class="muted">Lade ...</p></div>
+</section>
+
+<section class="page" id="page-einstellungen">
+  <h2>Einstellungen <span class="muted">(zentrale Relay-Konfiguration)</span></h2>
+  <div class="card">
+    <h3 style="margin-top:0">Speicherbudget (Output + Dateien)</h3>
+    <p class="muted" id="set-budget-hinweis">-</p>
+    <label class="field">Budget <input id="set-budget" placeholder="z.B. 384m" maxlength="16"></label>
+    <div class="row"><button class="primary" id="btn-set-budget">Budget speichern</button>
+      <span class="muted">Syntax wie AGENT_SANDBOX_RELAY_BUDGET: b, k|kb, m|mb, g|gb case-insensitiv, ohne Einheit Bytes.</span></div>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Erledigte Jobs je Submitter in der Jobs-Ansicht</h3>
+    <p class="muted" id="set-exec-hinweis">-</p>
+    <label class="field">Anzahl (1-500) <input id="set-exec" type="number" min="1" max="500"></label>
+    <div class="row"><button class="primary" id="btn-set-exec">Anzahl speichern</button></div>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Weitere Grenzen (leeres Feld = unverändert)</h3>
+    <p class="muted" id="set-more-hinweis">-</p>
+    <label class="field">cmd-Zeichenlimit (1-100000) <input id="set-cmd" type="number" min="1" max="100000"></label>
+    <label class="field">Result-Output-Deckel (ab 64k, z.B. 8m) <input id="set-outmax" maxlength="16" placeholder="z.B. 8m"></label>
+    <label class="field">Datei-Deckel roh (ab 64k, z.B. 8m) <input id="set-filemax" maxlength="16" placeholder="z.B. 8m"></label>
+    <label class="field">Job-Store-Einträge (1-5000) <input id="set-jobstore" type="number" min="1" max="5000"></label>
+    <label class="field">Datei-Store-Einträge (1-5000) <input id="set-filestore" type="number" min="1" max="5000"></label>
+    <label class="field">Audit-Rotation (64k bis 64m, z.B. 2m) <input id="set-audit" maxlength="16" placeholder="z.B. 2m"></label>
+    <label class="field">Long-Poll Sekunden (0-3600) <input id="set-poll" type="number" min="0" max="3600"></label>
+    <div class="row"><button class="primary" id="btn-set-more">Grenzen speichern</button>
+      <span class="muted">Byte-Angaben wie das Budget: b, k|kb, m|mb, g|gb, ohne Einheit Bytes.</span></div>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Nur per Stack-Umgebung änderbar (Compose/Portainer, Neustart nötig)</h3>
+    <table id="fixtab" class="rwd"><tbody></tbody></table>
+  </div>
+  <p class="muted">Änderungen hier gelten sofort und überleben Neustarts (settings.json im Daten-Verzeichnis). Die fixen Grenzen unten hängen an der Start-Umgebung des Containers.</p>
+</section>
+
+</main>
+
+<dialog id="dlg-token">
+  <h3>Token angelegt</h3>
+  <p id="dlg-token-text" class="mono" style="word-break:break-all"></p>
+  <p class="muted">Nur diesmal sichtbar - jetzt sichern.</p>
+  <div class="dlgrow">
+    <button id="dlg-token-copy">Kopieren</button>
+    <button class="primary" id="dlg-token-close">Schliessen</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-rename">
+  <h3>Umbenennen</h3>
+  <p class="muted" id="dlg-rename-old"></p>
+  <input id="dlg-rename-name" style="width:100%" maxlength="64">
+  <div class="dlgrow">
+    <button id="dlg-rename-cancel">Abbrechen</button>
+    <button class="primary" id="dlg-rename-save">Speichern</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-confirm">
+  <h3 id="dlg-confirm-title">Sicher?</h3>
+  <p id="dlg-confirm-text"></p>
+  <div class="dlgrow">
+    <button id="dlg-confirm-no">Abbrechen</button>
+    <button class="primary" id="dlg-confirm-yes">Ja</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-worker">
+  <h3>Worker anlegen</h3>
+  <p class="muted">Name optional (leer -> automatisch benannt).</p>
+  <input id="dlg-worker-name" style="width:100%" placeholder="Name, z.B. vm1" maxlength="64">
+  <div class="dlgrow">
+    <button id="dlg-worker-cancel">Abbrechen</button>
+    <button class="primary" id="dlg-worker-ok">Anlegen</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-submitter">
+  <h3>Submitter anlegen</h3>
+  <p class="muted">Name optional (leer -> automatisch benannt).</p>
+  <input id="dlg-submitter-name" style="width:100%" placeholder="Name, z.B. vibe" maxlength="64">
+  <p>Worker: <select id="dlg-submitter-worker"></select></p>
+  <p>Typ: <select id="dlg-submitter-type"><option value="standard">Standard (REST-API)</option><option value="mcp">MCP (Agent, POST /mcp)</option></select></p>
+  <div class="dlgrow">
+    <button id="dlg-submitter-cancel">Abbrechen</button>
+    <button class="primary" id="dlg-submitter-ok">Anlegen</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-file">
+  <h3 id="dlg-file-title">Datei</h3>
+  <p class="muted" id="dlg-file-meta"></p>
+  <pre id="dlg-file-content" class="mono"></pre>
+  <div class="dlgrow">
+    <button class="primary" id="dlg-file-close">Schliessen</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-cmd">
+  <h3 id="dlg-cmd-title">Job</h3>
+  <p class="muted" id="dlg-cmd-meta"></p>
+  <h3 style="margin-top:.4rem">cmd (vollständig)</h3>
+  <pre id="dlg-cmd-cmd" class="mono"></pre>
+  <h3>Output</h3>
+  <pre id="dlg-cmd-out" class="mono"></pre>
+  <div class="dlgrow">
+    <button class="primary" id="dlg-cmd-close">Schliessen</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script nonce="__NONCE__">
+"use strict";
+var USER = sessionStorage.getItem("relayadminuser") || "admin";
+var PW = sessionStorage.getItem("relayadminpw") || "";
+var statusTimer = null;
+var apiDocLoaded = false;
+
+function hdr(extra){ var h = {"Authorization": "Basic " + btoa(USER + ":" + PW)}; if (extra) { for (var k in extra) { h[k] = extra[k]; } } return h; }
+async function api(path, opts){
+  opts = opts || {};
+  opts.headers = hdr(opts.headers);
+  var r = await fetch(path, opts);
+  if (r.status === 401){ showLogin("Login fehlgeschlagen"); throw new Error("401"); }
+  if (r.status === 429){ showLogin("Gesperrt: zu viele Fehlversuche (Retry-After " + r.headers.get("Retry-After") + " s)"); throw new Error("429"); }
+  if (r.status === 503){ toast("Verwaltung deaktiviert (kein Admin-Passwort gesetzt)"); throw new Error("503"); }
+  if (!r.ok){ var t = await r.text(); toast("Fehler " + r.status + ": " + t.slice(0, 200)); throw new Error(String(r.status)); }
+  return r.json();
+}
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
+function toast(msg){
+  var t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(function(){ t.classList.remove("show"); }, 2600);
+}
+function fmtBytes(n){
+  if (n === null || n === undefined){ return "-"; }
+  var u = ["B", "KiB", "MiB", "GiB"], i = 0, v = Number(n);
+  while (v >= 1024 && i < u.length - 1){ v /= 1024; i++; }
+  return (i ? v.toFixed(1) : v) + " " + u[i];
+}
+function fmtTs(ts){
+  // browser local time: toLocaleString returns the "language-sensitive representation
+  // of this date in the local timezone" (MDN) - format and timezone come from the
+  // browser settings, without the server knowing a timezone.
+  try { return new Date(ts * 1000).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "medium"}); } catch (e) { return String(ts); }
+}
+function fmtIso(s){
+  // server ISO timestamp (with offset, e.g. 2026-11-03T06:39:35.123+00:00) to local time;
+  // the Date constructor parses ISO with offset (MDN "Date time string format").
+  try { return new Date(s).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "medium"}); } catch (e) { return String(s); }
+}
+
+/* ---------- Dialoge (nativ <dialog>) ---------- */
+var dlgToken = document.getElementById("dlg-token");
+var dlgRename = document.getElementById("dlg-rename");
+var dlgConfirm = document.getElementById("dlg-confirm");
+var dlgWorker = document.getElementById("dlg-worker");
+var dlgSubmitter = document.getElementById("dlg-submitter");
+var dlgCmd = document.getElementById("dlg-cmd");
+
+function showCmd(jid){
+  // full cmd from GET /admin/api/jobs/<id> (the listing truncates at 80 characters)
+  api("/admin/api/jobs/" + encodeURIComponent(jid)).then(function(d){
+    document.getElementById("dlg-cmd-title").textContent = "Job " + d.id;
+    document.getElementById("dlg-cmd-meta").textContent =
+      d.status + " | Worker: " + d.worker + " | Submitter: " + d.submitter +
+      " | rc: " + (d.rc === null ? "-" : d.rc) + " | Zeit: " + fmtTs(d.ts) +
+      " | Output: " + fmtBytes(d.out_bytes) + (d.output_gekuerzt ? " (im Dialog gekürzt)" : "");
+    document.getElementById("dlg-cmd-cmd").textContent = d.cmd || "(leer)";
+    document.getElementById("dlg-cmd-out").textContent = d.output === null || d.output === undefined ? "(kein Output)" : d.output;
+    dlgCmd.showModal();
+  });
+}
+
+function showToken(tok, name){
+  document.getElementById("dlg-token-text").textContent = "Token für '" + name + "':\n" + tok;
+  dlgToken.showModal();
+}
+function showConfirm(title, text){
+  return new Promise(function(res){
+    document.getElementById("dlg-confirm-title").textContent = title;
+    document.getElementById("dlg-confirm-text").textContent = text;
+    var yes = document.getElementById("dlg-confirm-yes");
+    var no = document.getElementById("dlg-confirm-no");
+    function done(v){ dlgConfirm.close(); yes.removeEventListener("click", ok); no.removeEventListener("click", cancel); res(v); }
+    function ok(){ done(true); }
+    function cancel(){ done(false); }
+    yes.addEventListener("click", ok);
+    no.addEventListener("click", cancel);
+    dlgConfirm.showModal();
+  });
+}
+function showRename(oldName){
+  return new Promise(function(res){
+    document.getElementById("dlg-rename-old").textContent = "Alter Name: " + oldName;
+    var inp = document.getElementById("dlg-rename-name");
+    inp.value = oldName;
+    var save = document.getElementById("dlg-rename-save");
+    var cancel = document.getElementById("dlg-rename-cancel");
+    function done(v){ dlgRename.close(); save.removeEventListener("click", ok); cancel.removeEventListener("click", cancel_); res(v); }
+    function ok(){ var v = inp.value.trim(); done(v ? v : null); }
+    function cancel_(){ done(null); }
+    save.addEventListener("click", ok);
+    cancel.addEventListener("click", cancel_);
+    dlgRename.showModal();
+    inp.focus();
+  });
+}
+function dlgAddWorker(){
+  return new Promise(function(res){
+    var inp = document.getElementById("dlg-worker-name");
+    inp.value = "";
+    var okb = document.getElementById("dlg-worker-ok");
+    var cancelb = document.getElementById("dlg-worker-cancel");
+    function done(v){ dlgWorker.close(); okb.removeEventListener("click", ok); cancelb.removeEventListener("click", cancel_); res(v); }
+    function ok(){ done(inp.value.trim() || null); }
+    function cancel_(){ done(undefined); }
+    okb.addEventListener("click", ok);
+    cancelb.addEventListener("click", cancel_);
+    dlgWorker.showModal();
+    inp.focus();
+  });
+}
+function dlgAddSubmitter(workers){
+  return new Promise(function(res){
+    var sel = document.getElementById("dlg-submitter-worker");
+    sel.innerHTML = "";
+    workers.forEach(function(w){
+      var o = document.createElement("option");
+      o.value = w.id; o.textContent = w.name;
+      sel.appendChild(o);
+    });
+    var inp = document.getElementById("dlg-submitter-name");
+    inp.value = "";
+    if (!workers.length){ res(null); return; }
+    var okb = document.getElementById("dlg-submitter-ok");
+    var cancelb = document.getElementById("dlg-submitter-cancel");
+    function done(n, w, t){ dlgSubmitter.close(); okb.removeEventListener("click", ok); cancelb.removeEventListener("click", cancel_); res(n === undefined ? null : {name: n, worker_id: w, type: t}); }
+    function ok(){ done(inp.value.trim() || null, sel.value, document.getElementById("dlg-submitter-type").value); }
+    function cancel_(){ done(undefined, null); }
+    okb.addEventListener("click", ok);
+    cancelb.addEventListener("click", cancel_);
+    dlgSubmitter.showModal();
+    inp.focus();
+  });
+}
+
+/* ---------- Seitennavigation ---------- */
+var PAGES = ["login", "status", "tokens", "jobs", "dateien", "audit", "api", "einstellungen"];
+function showPage(name){
+  if (name === "logout"){ logout(); return; }
+  PAGES.forEach(function(p){
+    var el = document.getElementById("page-" + p);
+    if (el){ el.classList.toggle("active", p === name); }
+  });
+  document.querySelectorAll("nav button").forEach(function(b){
+    b.classList.toggle("active", b.dataset.page === name);
+  });
+  if (location.hash !== "#" + name){ location.hash = "#" + name; }
+  if (statusTimer){ clearInterval(statusTimer); statusTimer = null; }
+  if (name === "status"){ refreshStatus(); if (document.getElementById("auto").checked){ statusTimer = setInterval(refreshStatus, autoSecs() * 1000); } }
+  if (name === "tokens"){ refreshTokens(); }
+  if (name === "jobs"){ refreshJobs(); }
+  if (name === "dateien"){ refreshFiles(); }
+  if (name === "audit"){ refreshAudit(); }
+  if (name === "api" && !apiDocLoaded){ loadApiDoc(); }
+  if (name === "einstellungen"){ refreshSettings(); }
+}
+function pageFromHash(){
+  var h = location.hash.replace("#", "");
+  return PAGES.indexOf(h) > 0 ? h : "status";
+}
+function showLogin(msg){
+  PAGES.forEach(function(p){ document.getElementById("page-" + p).classList.toggle("active", p === "login"); });
+  if (msg){ document.getElementById("loginmsg").textContent = msg; }
+}
+async function tryLogin(user, pw, fromSession){
+  USER = user; PW = pw;
+  try {
+    var d = await api("/admin/api/state");
+    sessionStorage.setItem("relayadminuser", USER);
+    sessionStorage.setItem("relayadminpw", PW);
+    document.getElementById("mode").textContent = "angemeldet als " + USER + " · v" + (d.version || "?");
+    showPage(pageFromHash());
+    return true;
+  } catch (e){
+    if (fromSession){
+      PW = "";
+      sessionStorage.removeItem("relayadminuser");
+      sessionStorage.removeItem("relayadminpw");
+    }
+    return false;
+  }
+}
+async function doLogin(){ return tryLogin(document.getElementById("user").value || "admin", document.getElementById("pw").value, false); }
+function logout(){
+  sessionStorage.removeItem("relayadminuser");
+  sessionStorage.removeItem("relayadminpw");
+  location.hash = "";
+  location.reload();
+}
+
+/* ---------- Statusseite ---------- */
+async function refreshStatus(){
+  var d;
+  try { d = await api("/admin/api/state"); } catch (e){ return; }
+  document.getElementById("mode").textContent = "angemeldet als " + USER + " · v" + (d.version || "?");
+  document.getElementById("st-workers").textContent = d.workers;
+  document.getElementById("st-submitters").textContent = d.submitters;
+  document.getElementById("st-jobs").textContent = d.jobs;
+  document.getElementById("st-files").textContent = d.files;
+  var pct = d.budget ? Math.min(100, Math.round(d.data_bytes * 100 / d.budget)) : 0;
+  document.getElementById("st-budget").textContent = fmtBytes(d.data_bytes) + " von " + fmtBytes(d.budget) + " belegt (" + pct + " %)";
+  document.getElementById("st-exec").textContent = d.exec_jobs_je_submitter;
+  document.getElementById("status-ts").textContent = "Stand " + new Date().toLocaleString(undefined, {dateStyle: "medium", timeStyle: "medium"}) + " (lokal)";
+  drawBudgetGraph();   // 51st round: Verlauf letzte 2 h (holt /admin/api/metrics selbst)
+  refreshWorkers();    // 51st round: verbundene Worker (holt /admin/api/workers selbst)
+}
+
+async function drawBudgetGraph(){
+  // 51st round: Budget-Verlauf letzte 2 h als Flaechen-Liniendiagramm (canvas, kein Lib)
+  var cv = document.getElementById("budget-graph");
+  if (!cv || !cv.getContext){ return; }
+  var d;
+  try { d = await api("/admin/api/metrics"); } catch (e) { return; }
+  var samples = d.samples || [];
+  var budget = d.budget || 1;
+  var ctx = cv.getContext("2d");
+  var W = cv.width = cv.clientWidth * (window.devicePixelRatio || 1);
+  var H = cv.height = 180 * (window.devicePixelRatio || 1);
+  ctx.clearRect(0, 0, W, H);
+  // 54th round: Skala links + rechts (0 .. Budget)
+  ctx.fillStyle = "#888"; ctx.font = "10px monospace";
+  for (var gy = 0; gy <= 4; gy++){
+    var y = H * gy / 4;
+    ctx.strokeStyle = "#333"; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    var lab = fmtBytes(budget * (1 - gy / 4));
+    ctx.fillStyle = "#888"; ctx.fillText(lab, 4, y - 2); ctx.fillText(lab, W - 70, y - 2);
+  }
+  // Budget-Linie (100 %)
+  ctx.strokeStyle = "#e74c3c"; ctx.setLineDash([6, 4]); ctx.beginPath();
+  ctx.moveTo(0, 4); ctx.lineTo(W, 4); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = "#e74c3c"; ctx.fillText("Budget " + fmtBytes(budget), 6, 16);
+  if (!samples.length){ ctx.fillStyle = "#888"; ctx.fillText("noch keine Samples", 60, 34); return; }
+  window.__budgetSamples = samples; window.__budgetBudget = budget;
+  bindBudgetHover();
+  ctx.strokeStyle = "#4aa3ff"; ctx.lineWidth = 2; ctx.beginPath();
+  samples.forEach(function(sp, i){
+    var x = W * i / Math.max(1, samples.length - 1);
+    var v = Math.max(0, Math.min(1, (Number(sp.bytes) || 0) / budget));
+    var y = H - v * H;
+    if (i === 0){ ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }
+  });
+  ctx.stroke();
+  // 54th round: Durchschnittswert letzte 2 h unter dem Graphen
+  var sum = 0; samples.forEach(function(sp){ sum += Number(sp.bytes) || 0; });
+  var avgEl = document.getElementById("st-budget-avg");
+  if (avgEl && samples.length){
+    avgEl.textContent = "Ø letzte 2 h (" + samples.length + " Samples, alle " + (d.interval_s || 5) + " s): " + fmtBytes(sum / samples.length) + " von " + fmtBytes(budget) + " (" + Math.round(sum / samples.length * 100 / budget) + " %)";
+  }
+}
+
+function bindBudgetHover(){
+  // 54th round: Hover ueber dem Budget-Graphen zeigt Details zum genauen Sample
+  var cv = document.getElementById("budget-graph");
+  var tip = document.getElementById("budget-tip");
+  if (!cv || !tip){ return; }
+  cv.onmousemove = function(ev){
+    var samples = window.__budgetSamples || [];
+    if (!samples.length){ return; }
+    var rect = cv.getBoundingClientRect();
+    var x = (ev.clientX - rect.left) * (cv.width / rect.width);
+    var i = Math.max(0, Math.min(samples.length - 1, Math.round(x / Math.max(1, cv.width) * (samples.length - 1))));
+    var sp = samples[i];
+    var pct = Math.round((Number(sp.bytes) || 0) * 100 / (window.__budgetBudget || 1));
+    tip.style.display = "block";
+    tip.style.left = (ev.clientX + 12) + "px";
+    tip.style.top = (ev.clientY + 12) + "px";
+    tip.textContent = "Zeit: " + new Date(sp.ts * 1000).toLocaleTimeString() + " | " + fmtBytes(sp.bytes) + " belegt (" + pct + " % vom Budget)";
+  };
+  cv.onmouseleave = function(){ tip.style.display = "none"; };
+}
+
+async function refreshWorkers(){
+  // 51st round: verbundene Worker mit last_seen + offenem Long-Poll + Online-LED
+  var d;
+  try { d = await api("/admin/api/workers"); } catch (e) { return; }
+  var tb = document.querySelector("#workerstab tbody");
+  if (!tb){ return; }
+  tb.innerHTML = "";
+  (d.workers || []).forEach(function(w){
+    var tr = document.createElement("tr");
+    var age = w.last_seen_age_s;
+    tr.innerHTML = "<td data-label='Name'>" + esc(w.name) + "</td><td data-label='ID' class='mono'>" + esc(w.id) + "</td>" +
+      "<td data-label='letzter Kontakt' class='muted'>" + (age === null || age === undefined ? "nie" : "vor " + Math.round(age) + " s") + "</td>" +
+      "<td data-label='Long-Polls'>" + esc(w.poll_active) + "</td>" +
+      "<td data-label='Online'><span style='display:inline-block;width:.9em;height:.9em;border-radius:50%;background:" + (w.online ? "#2ecc71" : "#e74c3c") + "'></span> " + (w.online ? "online" : "offline") + "</td>";
+    tb.appendChild(tr);
+  });
+}
+
+/* ---------- Tokensseite ---------- */
+async function refreshTokens(){
+  var d;
+  try { d = await api("/admin/api/tokens"); } catch (e){ return; }
+  document.getElementById("mode").textContent = "Admin-Modus: " + d.admin_mode + " | " + d.workers.length + " Worker, " + d.submitters.length + " Submitter";
+  var wt = document.querySelector("#wtab tbody"); wt.innerHTML = "";
+  d.workers.forEach(function(w){
+    wt.insertAdjacentHTML("beforeend",
+      "<tr><td data-label='Name'>" + esc(w.name) + (w.legacy ? " <span class='badge queued'>legacy</span>" : "") +
+      "</td><td data-label='ID' class='mono'>" + esc(w.id) + "</td><td data-label='angelegt' class='muted'>" + esc(fmtIso(w.created)) + "</td>" +
+      "<td data-label='Aktionen'><span class='btnrow'><button data-id='" + esc(w.id) + "' data-name='" + esc(w.name) + "' class='renw'>umbenennen</button> " +
+      "<button data-id='" + esc(w.id) + "' data-name='" + esc(w.name) + "' class='delw danger'>löschen</button></span></td></tr>");
+  });
+  var st = document.querySelector("#stab tbody"); st.innerHTML = "";
+  d.submitters.forEach(function(s){
+    var opts = d.workers.map(function(w){ return "<option value='" + esc(w.id) + "'" + (w.id === s.worker_id ? " selected" : "") + ">" + esc(w.name) + "</option>"; }).join("");
+    st.insertAdjacentHTML("beforeend",
+      "<tr><td data-label='Name'>" + esc(s.name) + (s.legacy ? " <span class='badge queued'>legacy</span>" : "") +
+      (s.type === "mcp" ? " <span class='badge running'>MCP</span>" : "") +
+      "</td><td data-label='ID' class='mono'>" + esc(s.id) + "</td><td data-label='Worker'><select id='as-" + esc(s.id) + "'>" + opts + "</select></td>" +
+      "<td data-label='angelegt' class='muted'>" + esc(fmtIso(s.created)) + "</td>" +
+      "<td data-label='Aktionen'><span class='btnrow'><button data-id='" + esc(s.id) + "' data-name='" + esc(s.name) + "' class='rens'>umbenennen</button> " +
+      "<button data-id='" + esc(s.id) + "' class='ass'>speichern</button> " +
+      "<button data-id='" + esc(s.id) + "' data-name='" + esc(s.name) + "' class='dels danger'>löschen</button></span></td></tr>");
+  });
+  document.querySelectorAll(".delw").forEach(function(b){ b.addEventListener("click", function(){ del(b.dataset.id, "worker", b.dataset.name); }); });
+  document.querySelectorAll(".dels").forEach(function(b){ b.addEventListener("click", function(){ del(b.dataset.id, "submitter", b.dataset.name); }); });
+  document.querySelectorAll(".ass").forEach(function(b){ b.addEventListener("click", function(){ assign(b.dataset.id); }); });
+  document.querySelectorAll(".renw").forEach(function(b){ b.addEventListener("click", function(){ rename(b.dataset.id, b.dataset.name); }); });
+  document.querySelectorAll(".rens").forEach(function(b){ b.addEventListener("click", function(){ rename(b.dataset.id, b.dataset.name); }); });
+}
+async function addWorker(){
+  var n = await dlgAddWorker();
+  if (n === undefined){ return; }
+  var d = await api("/admin/api/tokens", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({role: "worker", name: n}) });
+  showToken(d.token, d.name);
+  refreshTokens();
+}
+async function addSubmitter(){
+  var toks = await api("/admin/api/tokens");
+  var v = await dlgAddSubmitter(toks.workers);
+  if (!v){ return; }
+  var d = await api("/admin/api/tokens", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({role: "submitter", name: v.name, worker_id: v.worker_id, type: v.type || "standard"}) });
+  showToken(d.token, d.name);
+  refreshTokens();
+}
+async function rename(tid, alt){
+  var n = await showRename(alt);
+  if (!n){ return; }
+  await api("/admin/api/tokens/" + tid, { method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: n}) });
+  refreshTokens();
+}
+async function assign(tid){
+  var v = document.getElementById("as-" + tid).value;
+  await api("/admin/api/tokens/" + tid + "/assign", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({worker_id: v}) });
+  toast("Submitter umgezogen");
+  refreshTokens();
+}
+async function del(tid, role, name){
+  var ok = await showConfirm(role + " löschen", "Token '" + name + "' löschen? Der Zugang endet sofort.");
+  if (!ok){ return; }
+  await api("/admin/api/tokens/" + tid, { method: "DELETE" });
+  refreshTokens();
+}
+
+/* ---------- Jobsseite ---------- */
+async function refreshJobs(){
+  // 51st round: ein Tab je Submitter (dynamisch, ohne Reload); jeder Tab hat eigene
+  // Eingabemaske + Jobliste; Tabelle mit Start/Ende/Dauer + Abbrechen-Button
+  var d;
+  try { d = await api("/admin/api/jobs"); } catch (e) { return; }
+  fillSubmitterSelects(d.submitters);
+  var tabs = document.getElementById("jobtabs");
+  var box = document.getElementById("jobs");
+  tabs.innerHTML = "";
+  box.innerHTML = "";
+  var activeId = (tabs.dataset.active && d.submitters.some(function(x){ return x.id === tabs.dataset.active; })) ? tabs.dataset.active : (d.submitters[0] && d.submitters[0].id);
+  d.submitters.forEach(function(s){
+    var tb = document.createElement("button");
+    tb.textContent = s.name + " (" + s.offen.length + " offen)";
+    tb.dataset.sub = s.id;
+    if (s.id === activeId){ tb.classList.add("primary"); }
+    tb.addEventListener("click", function(){
+      tabs.dataset.active = s.id;
+      tabs.querySelectorAll("button").forEach(function(b){ b.classList.toggle("primary", b.dataset.sub === s.id); });
+      box.querySelectorAll(".jobtab").forEach(function(c){ c.style.display = (c.dataset.sub === s.id) ? "" : "none"; });
+    });
+    tabs.appendChild(tb);
+
+    var card = document.createElement("div");
+    card.className = "jobtab";
+    card.dataset.sub = s.id;
+    card.style.display = (s.id === activeId) ? "" : "none";
+    var html = "<div class='card'><h3 style='margin-top:0'>" + esc(s.name) + " <span class='muted'>(" + esc(s.id) + ")</span></h3>" +
+      "<label class='field'>Befehl (cmd) <textarea class='newjob-cmd' rows='2' style='width:100%' placeholder='z.B. echo hallo'></textarea></label>" +
+      "<div class='row'><button class='primary btn-newjob-tab' data-sub='" + esc(s.id) + "'>Job anlegen</button></div></div>";
+    html += "<div class='card'><h3>Offen (" + s.offen.length + ")</h3>" + jobTable(s.offen) + "</div>";
+    html += "<div class='card'><h3>Erledigt (neueste zuerst, Deckel " + esc(d.deckel || "") + ")</h3>" + jobTable(s.erledigt) + "</div>";
+    card.innerHTML = html;
+    box.appendChild(card);
+  });
+  box.querySelectorAll(".btn-newjob-tab").forEach(function(b){
+    b.addEventListener("click", async function(){
+      var card = b.closest(".jobtab");
+      var cmd = card.querySelector(".newjob-cmd").value;
+      if (!cmd.trim()){ toast("cmd leer", 5000, "err"); return; }
+      await api("/admin/api/jobs", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({cmd: cmd, submitter_id: b.dataset.sub}) });
+      card.querySelector(".newjob-cmd").value = "";
+      refreshJobs();
+    });
+  });
+  bindJobRows(box);
+}
+
+function jobTable(jobs){
+  // 51st round: Spalten Start/Ende/Dauer + Abbrechen-Button bei queued/paused/running
+  var html = "<table class='rwd'><thead><tr><th>Status</th><th>ID</th><th>Worker</th><th>rc</th><th>out</th><th>eingereiht</th><th>Start</th><th>Ende</th><th>Dauer</th><th>cmd</th><th>Aktionen</th></tr></thead><tbody>";
+  jobs.forEach(function(j){
+    html += "<tr><td data-label='Status'><span class='badge " + esc(j.status) + "'>" + esc(j.status) + "</span></td><td data-label='ID' class='mono'>" + esc(j.id) + "</td><td data-label='Worker'>" + esc(j.worker) + "</td><td data-label='rc'>" + (j.rc === null || j.rc === undefined ? "-" : esc(j.rc)) + "</td><td data-label='out'>" + fmtBytes(j.out_bytes) + "</td>" +
+      "<td data-label='eingereiht' class='muted'>" + esc(fmtTs(j.ts)) + "</td><td data-label='Start' class='muted'>" + esc(fmtTs(j.start_ts)) + "</td><td data-label='Ende' class='muted'>" + esc(fmtTs(j.end_ts)) + "</td><td data-label='Dauer' class='muted'>" + esc(fmtDur(j.duration_s)) + "</td>" +
+      "<td data-label='cmd' class='mono cmdcell'><span class='cmdtext'>" + esc(j.cmd) + "</span></td><td data-label='Aktionen'><span class='btnrow'><button class='cmddet'>vollständig</button></span><span class='jobbtns' data-id='" + esc(j.id) + "' data-status='" + esc(j.status) + "'></span></td></tr>";
+  });
+  return html + "</tbody></table>";
+}
+
+function bindJobRows(box){
+  box.querySelectorAll(".jobbtns").forEach(function(td){
+    var jid = td.dataset.id, st = td.dataset.status;
+    var btns = "";
+    if (st === "queued" || st === "paused" || st === "running"){ btns += "<button class='cancel danger'>abbrechen</button> "; }
+    if (st === "queued"){ btns += "<button class='pau'>anhalten</button> "; }
+    if (st === "paused"){ btns += "<button class='res'>fortsetzen</button> "; }
+    btns += "<button class='del danger'>löschen</button>";
+    td.innerHTML = btns;
+    var b;
+    if ((b = td.querySelector(".cancel"))){ b.addEventListener("click", async function(){
+      var ok = await showConfirm("Job abbrechen", "Job " + jid + " abbrechen? Der Prozess wird auf dem Worker beendet (ohne auf Abschluss zu warten).");
+      if (ok){ await api("/admin/api/jobs/" + jid + "/cancel", {method: "POST"}); refreshJobs(); }
+    }); }
+    if ((b = td.querySelector(".pau"))){ b.addEventListener("click", function(){ api("/admin/api/jobs/" + jid + "/pause", {method: "POST"}).then(refreshJobs); }); }
+    if ((b = td.querySelector(".res"))){ b.addEventListener("click", function(){ api("/admin/api/jobs/" + jid + "/resume", {method: "POST"}).then(refreshJobs); }); }
+    if ((b = td.querySelector(".del"))){ b.addEventListener("click", async function(){ var ok = await showConfirm("Job löschen", "Job " + jid + " löschen?"); if (ok){ api("/admin/api/jobs/" + jid, {method: "DELETE"}).then(refreshJobs); } }); }
+  });
+  box.querySelectorAll(".cmddet").forEach(function(b){
+    b.addEventListener("click", function(){
+      var row = b.closest("tr");
+      var jobbtns = row.querySelector(".jobbtns");
+      showCmd(jobbtns.dataset.id);
+    });
+  });
+}
+
+/* ---------- Protokollseite ---------- */
+async function refreshAudit(){
+  var limit = document.getElementById("audit-limit").value;
+  var d;
+  try { d = await api("/admin/api/audit?limit=" + limit); } catch (e){ return; }
+  var at = document.querySelector("#atab tbody"); at.innerHTML = "";
+  d.events.forEach(function(e){
+    var rest = JSON.parse(JSON.stringify(e)); delete rest.ts; delete rest.event;
+    at.insertAdjacentHTML("beforeend", "<tr><td data-label='Zeit' class='muted'>" + esc(fmtIso(e.ts)) + "</td><td data-label='Ereignis'><span class='badge queued'>" + esc(e.event) + "</span></td><td data-label='Details' class='mono'>" + esc(JSON.stringify(rest)) + "</td></tr>");
+  });
+}
+
+/* ---------- Einstellungsseite ---------- */
+async function refreshSettings(){
+  var d;
+  try { d = await api("/admin/api/settings"); } catch (e){ return; }
+  document.getElementById("set-budget").value = d.budget_roh;
+  document.getElementById("set-budget-hinweis").textContent =
+    "aktuell: " + fmtBytes(d.budget) + " belegt: " + fmtBytes(d.data_bytes) +
+    " - Maximum: " + (d.budget_max === null ? "keine Container-Grenze erkannt" : fmtBytes(d.budget_max) + " (Container-Grenze " + fmtBytes(d.mem_limit) + " minus " + fmtBytes(d.budget_headroom) + " Headroom)") +
+    " - Quelle: " + d.budget_quelle + (d.budget_quelle === "env" ? " (AGENT_SANDBOX_RELAY_BUDGET im Stack)" : "");
+  document.getElementById("set-exec").value = d.exec_jobs_shown;
+  document.getElementById("set-exec-hinweis").textContent = "Quelle: " + d.exec_quelle;
+  document.getElementById("set-cmd").value = d.cmd_zeichen;
+  document.getElementById("set-outmax").value = d.result_output_bytes_roh;
+  document.getElementById("set-filemax").value = d.datei_bytes_roh_roh;
+  document.getElementById("set-jobstore").value = d.job_store_eintraege;
+  document.getElementById("set-filestore").value = d.datei_store_eintraege;
+  document.getElementById("set-audit").value = d.audit_rotation_bytes_roh;
+  document.getElementById("set-poll").value = d.long_poll_s;
+  document.getElementById("set-more-hinweis").textContent =
+    "Quellen - cmd: " + d.cmd_zeichen_quelle + ", Result: " + d.result_output_bytes_quelle + ", Datei-Deckel: " + d.datei_bytes_roh_quelle +
+    ", Job-Store: " + d.job_store_eintraege_quelle + ", Datei-Store: " + d.datei_store_eintraege_quelle +
+    ", Audit: " + d.audit_rotation_bytes_quelle + ", Long-Poll: " + d.long_poll_quelle;
+  var ft = document.querySelector("#fixtab tbody"); ft.innerHTML = "";
+  Object.entries(d.fixe).forEach(function(kv){
+    ft.insertAdjacentHTML("beforeend", "<tr><td data-label='" + esc(kv[0]) + "'>" + esc(kv[0]) + "</td><td data-label='Wert' class='mono'>" + esc(String(kv[1])) + "</td></tr>");
+  });
+}
+async function saveBudget(){
+  var raw = document.getElementById("set-budget").value.trim();
+  var ok = await showConfirm("Budget ändern", "Neues Speicherbudget '" + raw + "' setzen? Gilt sofort und überlebt Neustarts.");
+  if (!ok){ return; }
+  await api("/admin/api/settings", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({budget: raw}) });
+  toast("Budget gesetzt");
+  refreshSettings();
+  refreshStatus();
+}
+async function saveExec(){
+  var n = parseInt(document.getElementById("set-exec").value, 10);
+  var ok = await showConfirm("Anzeige ändern", "Erledigte Jobs je Submitter auf " + n + " setzen?");
+  if (!ok){ return; }
+  await api("/admin/api/settings", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({exec_jobs_shown: n}) });
+  toast("Anzeige-Limit gesetzt");
+  refreshSettings();
+}
+async function saveMore(){
+  var b = {};
+  var f = function(id){ return document.getElementById(id).value.trim(); };
+  var num = function(id){ var v = parseInt(f(id), 10); return isNaN(v) ? null : v; };
+  if (f("set-cmd") !== "" ){ var v = num("set-cmd"); if (v !== null){ b.cmd_zeichen = v; } }
+  if (f("set-outmax") !== ""){ b.result_output_bytes = f("set-outmax"); }
+  if (f("set-filemax") !== ""){ b.datei_bytes_roh = f("set-filemax"); }
+  if (f("set-jobstore") !== ""){ var v = num("set-jobstore"); if (v !== null){ b.job_store_eintraege = v; } }
+  if (f("set-filestore") !== ""){ var v = num("set-filestore"); if (v !== null){ b.datei_store_eintraege = v; } }
+  if (f("set-audit") !== ""){ b.audit_rotation_bytes = f("set-audit"); }
+  if (f("set-poll") !== ""){ var v = num("set-poll"); if (v !== null){ b.long_poll_s = v; } }
+  var keys = Object.keys(b);
+  if (!keys.length){ toast("keine Grenze geändert"); return; }
+  var ok = await showConfirm("Grenzen ändern", keys.join(", ") + " setzen? Gilt sofort und überlebt Neustarts.");
+  if (!ok){ return; }
+  await api("/admin/api/settings", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b) });
+  toast("Grenzen gesetzt");
+  refreshSettings();
+  refreshStatus();
+}
+
+/* ---------- API-Doku-Seite ---------- */
+function dl(items){
+  var html = "<dl class='doc'>";
+  items.forEach(function(kv){ html += "<dt>" + esc(kv[0]) + "</dt><dd>" + esc(kv[1]) + "</dd>"; });
+  return html + "</dl>";
+}
+async function loadApiDoc(){
+  var d;
+  try { d = await api("/admin/api/usage"); } catch (e){ return; }
+  var box = document.getElementById("apidoc");
+  var html = "";
+  html += "<div class='card'><h3 style='margin-top:0'>" + esc(d.service) + "</h3><p>" + esc(d.auth) + "</p></div>";
+  html += "<div class='card'><h3 style='margin-top:0'>Rollen</h3>" + dl(Object.entries(d.rollen)) + "</div>";
+  html += "<div class='card'><h3 style='margin-top:0'>Grenzen</h3><table><tbody>";
+  Object.entries(d.grenzen).forEach(function(kv){
+    var v = kv[1];
+    html += "<tr><th>" + esc(kv[0]) + "</th><td class='mono'>" + esc(String(v)) + "</td></tr>";
+  });
+  html += "</tbody></table></div>";
+  html += "<div class='card'><h3 style='margin-top:0'>Endpunkte</h3>" + dl(Object.entries(d.endpunkte).map(function(kv){ return [kv[0], typeof kv[1] === "object" ? JSON.stringify(kv[1]) : String(kv[1])]; })) + "</div>";
+  html += "<div class='card'><h3 style='margin-top:0'>Verwaltungs-API</h3>" + dl(Object.entries(d.verwaltung_api)) + "</div>";
+  html += "<div class='card'><h3 style='margin-top:0'>Dateitransfer</h3>" + dl(Object.entries(d.dateitransfer)) + "</div>";
+  html += "<div class='card'><h3 style='margin-top:0'>Beispiele</h3><pre>" + esc(d.beispiele.join("\n\n")) + "</pre></div>";
+  box.innerHTML = html;
+  apiDocLoaded = true;
+}
+
+/* ---------- Ereignisbindung (alles per addEventListener, CSP-Nonce) ---------- */
+document.getElementById("btn-login").addEventListener("click", doLogin);
+document.getElementById("pw").addEventListener("keydown", function(e){ if (e.key === "Enter"){ doLogin(); } });
+document.getElementById("btn-status-refresh").addEventListener("click", refreshStatus);
+document.getElementById("auto").addEventListener("change", function(){
+  if (statusTimer){ clearInterval(statusTimer); statusTimer = null; }
+  if (document.getElementById("auto").checked && document.getElementById("page-status").classList.contains("active")){
+    statusTimer = setInterval(refreshStatus, autoSecs() * 1000);
+  }
+});
+document.getElementById("auto-int").addEventListener("change", function(){
+  if (statusTimer){ clearInterval(statusTimer); statusTimer = null; }
+  if (document.getElementById("auto").checked && document.getElementById("page-status").classList.contains("active")){
+    statusTimer = setInterval(refreshStatus, autoSecs() * 1000);
+  }
+});
+function autoSecs(){
+  // Auto-Refresh-Intervall der Status-Seite: numeric updown, geclampt auf 1-30 s, in localStorage gehalten
+  var v = parseInt(document.getElementById("auto-int").value, 10);
+  if (isNaN(v)){ v = 5; }
+  v = Math.min(30, Math.max(1, v));
+  document.getElementById("auto-int").value = v;
+  try{ localStorage.setItem("relayadmin-auto-s", String(v)); }catch(e){}
+  return v;
+}
+(function(){
+  var s = null;
+  try{ s = localStorage.getItem("relayadmin-auto-s"); }catch(e){}
+  if (s){ var v = parseInt(s, 10); if (!isNaN(v)){ document.getElementById("auto-int").value = Math.min(30, Math.max(1, v)); } }
+})();
+document.getElementById("btn-addw").addEventListener("click", addWorker);
+document.getElementById("btn-adds").addEventListener("click", addSubmitter);
+document.getElementById("btn-jobs-refresh").addEventListener("click", refreshJobs);
+document.getElementById("btn-audit-refresh").addEventListener("click", refreshAudit);
+document.getElementById("audit-limit").addEventListener("change", refreshAudit);
+document.getElementById("btn-set-budget").addEventListener("click", saveBudget);
+document.getElementById("btn-set-exec").addEventListener("click", saveExec);
+document.getElementById("btn-set-more").addEventListener("click", saveMore);
+document.getElementById("dlg-cmd-close").addEventListener("click", function(){ dlgCmd.close(); });
+document.getElementById("dlg-token-close").addEventListener("click", function(){ dlgToken.close(); });
+document.getElementById("dlg-token-copy").addEventListener("click", function(){
+  var t = document.getElementById("dlg-token-text").textContent;
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(t.split("\n").pop()).then(function(){ toast("kopiert"); }, function(){ toast("Kopieren nicht möglich - manuell markieren"); });
+  } else { toast("Kopieren nicht möglich - manuell markieren"); }
+});
+function fillSubmitterSelects(subs){
+  ["newjob-sub", "newfile-sub"].forEach(function(id){
+    var sel = document.getElementById(id);
+    if (!sel) return;
+    sel.innerHTML = "";
+    (subs || []).forEach(function(s){
+      var o = document.createElement("option");
+      o.value = s.id; o.textContent = s.name + " (" + s.id.slice(0, 8) + ")";
+      sel.appendChild(o);
+    });
+  });
+}
+async function refreshFiles(){
+  // 52nd round: Tabs je Submitter wie auf der Jobs-Seite; jede Tab mit eigener
+  // Eingabemaske (manuelle Datei anlegen) + queued/uebertragen-Tabellen
+  var d;
+  try { d = await api("/admin/api/files"); } catch (e) { return; }
+  fillSubmitterSelects(d.submitters);
+  document.getElementById("file-deckel").textContent = d.deckel_uebertragen;
+  var tabs = document.getElementById("filetabs");
+  var box = document.getElementById("files");
+  tabs.innerHTML = "";
+  box.innerHTML = "";
+  var activeId = (tabs.dataset.active && d.submitters.some(function(x){ return x.id === tabs.dataset.active; })) ? tabs.dataset.active : (d.submitters[0] && d.submitters[0].id);
+  d.submitters.forEach(function(g){
+    var tb = document.createElement("button");
+    tb.textContent = g.name + " (" + (g.queued || []).length + " queued)";
+    tb.dataset.sub = g.id;
+    if (g.id === activeId){ tb.classList.add("primary"); }
+    tb.addEventListener("click", function(){
+      tabs.dataset.active = g.id;
+      tabs.querySelectorAll("button").forEach(function(b){ b.classList.toggle("primary", b.dataset.sub === g.id); });
+      box.querySelectorAll(".filetab").forEach(function(c){ c.style.display = (c.dataset.sub === g.id) ? "" : "none"; });
+    });
+    tabs.appendChild(tb);
+
+    var card = document.createElement("div");
+    card.className = "filetab";
+    card.dataset.sub = g.id;
+    card.style.display = (g.id === activeId) ? "" : "none";
+    var html = "<div class='card'><h3 style='margin-top:0'>" + esc(g.name) + " <span class='muted'>(" + esc(g.id) + ")</span> - manuelle Datei anlegen</h3>" +
+      "<label class='field'>Name (optional) <input class='newfile-name' maxlength='128' placeholder='z.B. config.txt'></label>" +
+      "<label class='field'>Inhalt (Base64) <textarea class='newfile-content' rows='3' style='width:100%' placeholder='base64-kodierter Inhalt'></textarea></label>" +
+      "<div class='row'><button class='primary btn-newfile-tab' data-sub='" + esc(g.id) + "'>Datei anlegen</button></div></div>";
+    var queued = g.queued || [];
+    var done = g.uebertragen || [];
+    html += "<div class='card'><h3>Queued (" + queued.length + ")</h3>" + fileTable(queued, false) + "</div>";
+    html += "<div class='card'><h3>&Uuml;bertragen (" + done.length + ", Deckel " + esc(d.deckel_uebertragen) + ")</h3>" + fileTable(done, true) + "</div>";
+    card.innerHTML = html;
+    box.appendChild(card);
+  });
+  box.querySelectorAll(".btn-newfile-tab").forEach(function(b){
+    b.addEventListener("click", async function(){
+      var card = b.closest(".filetab");
+      var content = card.querySelector(".newfile-content").value;
+      var name = card.querySelector(".newfile-name").value;
+      if (!content.trim()){ toast("Inhalt leer", 5000, "err"); return; }
+      var ok = await showConfirm("Datei anlegen", "Datei für Submitter " + b.dataset.sub + " anlegen?");
+      if (!ok){ return; }
+      await api("/admin/api/files", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({submitter_id: b.dataset.sub, name: name, content_b64: content}) });
+      card.querySelector(".newfile-content").value = "";
+      card.querySelector(".newfile-name").value = "";
+      refreshFiles();
+    });
+  });
+  box.querySelectorAll(".fileview").forEach(function(b){
+    b.addEventListener("click", function(){ showFile(b.dataset.id); });
+  });
+  box.querySelectorAll(".filedel").forEach(function(b){
+    b.addEventListener("click", async function(){
+      var ok = await showConfirm("Datei löschen", "Datei " + b.dataset.id + " löschen?");
+      if (ok){ await api("/admin/api/files/" + b.dataset.id, {method: "DELETE"}); refreshFiles(); }
+    });
+  });
+}
+
+function fileTable(files, isDone){
+  if (!files.length){ return "<p class='muted'>keine</p>"; }
+  var html = "<table class='rwd'><thead><tr><th>Zeit (lokal)</th><th>ID</th><th>Größe</th><th>Status</th><th>Pfad/Name</th><th></th></tr></thead><tbody>";
+  files.forEach(function(f){
+    html += "<tr><td>" + fmtTs(f.ts) + "</td><td class='mono'>" + esc(f.id) + "</td><td>" + fmtBytes(f.size) + "</td><td>" + (isDone ? "&uuml;bertragen" : "queued") + "</td><td class='muted'>" + esc(f.path || f.name || "-") + "</td>" +
+      "<td><span class='btnrow'>" + (isDone ? "" : "<button class='fileview' data-id='" + esc(f.id) + "'>Ansehen</button> ") + "<button class='filedel danger' data-id='" + esc(f.id) + "'>löschen</button></span></td></tr>";
+  });
+  return html + "</tbody></table>";
+}
+function showFile(fid){
+  api("/admin/api/files/" + encodeURIComponent(fid)).then(function(d){
+    document.getElementById("dlg-file-title").textContent = "Datei " + d.id;
+    document.getElementById("dlg-file-meta").textContent = d.size + " B, Submitter: " + (d.submitter || "?") + (d.content_gekuerzt ? " (gekuerzt)" : "");
+    document.getElementById("dlg-file-content").textContent = d.content;
+    document.getElementById("dlg-file").showModal();
+  }).catch(function(e){ toast("Datei nicht ladbar: " + e.message); });
+}
+document.getElementById("dlg-file-close").addEventListener("click", function(){ document.getElementById("dlg-file").close(); });
+document.getElementById("btn-files-refresh").addEventListener("click", refreshFiles);
+function fmtDur(s){
+  if (s === null || s === undefined){ return "-"; }
+  s = Number(s);
+  if (isNaN(s)){ return "-"; }
+  if (s < 60){ return s.toFixed(1) + " s"; }
+  if (s < 3600){ return Math.floor(s / 60) + " min " + Math.round(s % 60) + " s"; }
+  return Math.floor(s / 3600) + " h " + Math.round((s % 3600) / 60) + " min";
+}
+var _old_newjob = async function(){
+  var cmd = document.getElementById("newjob-cmd").value;
+  var sid = document.getElementById("newjob-sub").value;
+  if (!cmd.trim()){ toast("cmd leer"); return; }
+  var ok = await showConfirm("Job anlegen", "Job für Submitter " + sid + " anlegen?");
+  if (!ok) return;
+  await api("/admin/api/jobs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({cmd: cmd, submitter_id: sid})});
+  document.getElementById("newjob-cmd").value = "";
+  toast("Job angelegt");
+  refreshJobs();
+};
+document.querySelectorAll("nav button").forEach(function(b){ b.addEventListener("click", function(){ showPage(b.dataset.page); }); });
+window.addEventListener("hashchange", function(){ if (PW){ showPage(pageFromHash()); } });
+
+if (PW){ tryLogin(USER, PW, true); } else { showLogin(""); }
+</script>
+</body>
+</html>

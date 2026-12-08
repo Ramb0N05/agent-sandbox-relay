@@ -212,7 +212,10 @@ def load_state():
         save_state()
         audit("migrate", detail="Legacy-Token als Worker- und Submit-Token registriert")
     if not workers and not submitters:
-        raise SystemExit("weder Token-Speicher noch AGENT_SANDBOX_RELAY_TOKEN vorhanden")  # fail-closed
+        # fail-closed nur wenn auch kein Admin-Passwort gesetzt ist (dann leerer Store,
+        # Tokens werden ueber die Admin-UI angelegt); mit Legacy-Token: Migration wie gehabt
+        if not config.TOKEN and not config.ADMIN_PASSWORD:
+            raise SystemExit("weder Token-Speicher noch AGENT_SANDBOX_RELAY_TOKEN noch AGENT_SANDBOX_ADMIN_PASSWORD vorhanden")
     _reindex()
 
 

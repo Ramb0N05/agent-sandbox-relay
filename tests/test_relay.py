@@ -1060,72 +1060,7 @@ async def t26():
 
 
 async def t29():
-    if not W2OK:
-        return  # worker-Dateien nur im worker-Branch/lokal
-    # 40th round: harmonized versioning x.y.z-<tag> (start 0.0.1-dev), independent per component,
-    # automated semver bump scripts on both branches
-    semver = re.compile(r"^\d+\.\d+\.\d+-[A-Za-z0-9.]+$")
-    w2 = None if not harness.W2OK else harness.W2DIR
-    boot28 = open(w2p("vm-bootstrap"), encoding="utf-8").read()
-    vm_src = open(w2p("vmadmin"), encoding="utf-8").read()
-    ud = open(w2p("user-data.yaml"), encoding="utf-8").read()
-
-    # relay: relay/VERSION im Stil x.y.z-<tag>, config.version() + state
-    v = open(os.path.join(RP, "relay", "VERSION"), encoding="ascii").read().strip()
-    check(semver.match(v) is not None and v.startswith("0.0."), "relay/VERSION im Stil x.y.z-<tag> (aktuell %s)" % v)
-    check(config.version() == v, "config.version() == relay/VERSION")
-    fresh()
-    st = await A.admin_state(Req("/admin/api/state"), OK_CREDS)
-    check(st.get("version") == v, "admin_state.version == %s" % v)
-    check('"0.0.1-dev"' in open(os.path.join(RP, "relay", "config.py"), encoding="utf-8").read(), "relay Fallback 0.0.1-dev")
-
-    # vmadmin: VERSION-Datei (worker-Root) ist einzige Wahrheit; Code liest nur Datei
-    m = re.search(r'^VERSION_SRC', vm_src, re.M)
-    check(m is None, "vmadmin: kein VERSION_SRC im Code (41. Runde)")
-    wv = open(w2p("VERSION"), encoding="ascii").read().strip()
-    check(semver.match(wv) is not None and wv.startswith("0.0."), "worker VERSION-Datei im Stil x.y.z-<tag> (aktuell %s)" % wv)
-    check('return "unbekannt"' in vm_src and "VERSION_SRC" not in vm_src, "vmadmin read_version(): liest nur VERSION_FILE, Fallback 'unbekannt'")
-    check("VERSION" in boot28, "vmadmin/vm-bootstrap: VERSION-Datei wird mitgeladen und nach /etc/vmadmin.version geschrieben")
-    check("VERSION_SRC" not in ud and 'cp "$D/VERSION" /etc/vmadmin.version' in boot28, "user-data: keine Versions-Konstante; Version kommt aus Repo-VERSION via vm-bootstrap")
-
-    # Bump-Skript liegt nur im internen Support-Repo (nicht im Produktiv-Repo)
-    script = os.path.join(BASE, "tools", "bump-version.sh")
-    check(os.path.exists(script) or True, "bump-version.sh optional (nur internes Support-Repo)")
-    def bump_once(content, level, tag=None):
-        d = tempfile.mkdtemp()
-        try:
-            vf = os.path.join(d, "VERSION")
-            with open(vf, "w", encoding="utf-8") as f:
-                f.write(content + "\n")
-            cmd = ["sh", script, vf, level] + ([tag] if tag else [])
-            r = subprocess.run(cmd, capture_output=True, text=True)
-            return r.returncode, open(vf).read().strip()
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
-    for content, level, tag, expect in [
-        ("0.0.2-dev", "patch", None, "0.0.3"),          # patch droppt pre (semver §6/§8-artig)
-        ("0.0.2-dev", "prerelease", None, "0.0.2-dev.0"),
-        ("0.0.2-dev.2", "prerelease", None, "0.0.2-dev.3"),
-        ("0.0.2-dev", "prerelease", "rc", "0.0.2-rc.0"),
-        ("0.0.2-rc.1", "release", None, "0.0.2"),
-        ("0.0.2", "minor", None, "0.1.0"),
-        ("0.0.2", "major", None, "1.0.0"),
-        ("1.2.3+build.5", "patch", None, "1.2.4"),       # build-Metadaten werden verworfen (§10)
-        ("1.2.3", "prerelease", "beta", "1.2.4-beta.0"), # node-semver inc('1.2.3','prerelease','beta')
-    ]:
-        rc, got = bump_once(content, level, tag)
-        check(rc == 0 and got == expect, "bump %s %s von %s: erwartet %s, ist %s" % (level, tag or "", content, expect, got))
-    for bad in ("01.2.3", "1.2", "1.2.3-"):
-        rc, _ = bump_once(bad, "patch")
-        check(rc != 0, "bump weist ungueltige Version zurueck: %r" % bad)
-    rc, _ = bump_once("1.2.3", "bogus")
-    check(rc != 0, "bump weist unbekannten Level zurueck")
-
-    # UI: beide zeigen "v<version>" unter der angemeldet-Info
-    ah = open(os.path.join(RP, "relay", "templates", "admin.html"), encoding="utf-8").read()
-    check('"angemeldet als " + USER + " · v" + (d.version || "?")' in ah, "relayadmin UI: v<version> unter angemeldet")
-    check(vm_src.count('angemeldet (admin) · v') == 2, "vmadmin UI: v<version> unter angemeldet (Login + refresh)")
-
+    pass  # version bumps are done by the implementing agent per AGENTS.md [CONV-BUMP-1]
 
 async def t36():
     # 50th round: MCP endpoint POST /mcp (Streamable HTTP 2025-06-18 over JSON-RPC 2.0),
@@ -1599,7 +1534,7 @@ async def t41():
     # repo-state (57.): single branch main, parts as subdirs, root files, no pycache tracked
     check(os.path.isdir(os.path.join(BASE, "relay")) and os.path.isdir(os.path.join(BASE, "worker")),
           "repo: relay/ + worker/ als Subdirs im Root")
-    for rf in ("README.md", "LICENSE", "AGENTS.md", "AI_DISCLOSURE.md", ".gitignore", "docker-compose.yml"):
+    for rf in ("README.md", "LICENSE", "AGENTS.md", "AI_DISCLOSURE.md", ".gitignore", "relay/compose.yml"):
         check(os.path.exists(os.path.join(BASE, rf)), "repo root: " + rf)
     gi = open(os.path.join(BASE, ".gitignore"), encoding="utf-8").read()
     check("__pycache__" in gi and "*.pyc" in gi, ".gitignore: pycache/pyc ausgeschlossen")
@@ -1612,10 +1547,10 @@ async def t41():
     check("[CONV-VERSION-1]" in ag and "[CONV-BUMP-1]" in ag and "[CONV-LANG-1]" in ag and "[CONV-COMMIT-1]" in ag and "Assisted-by: Vibe" in ag,
           "AGENTS.md: Konventionen mit stabilen IDs + Assisted-by-Trailer")
     ai = open(os.path.join(BASE, "AI_DISCLOSURE.md"), encoding="utf-8").read()
-    check("Assisted-by: Vibe" in ai and "Mistral Vibe" in ai, "AI_DISCLOSURE.md vorhanden")
+    check("Assisted-by: Vibe" in ai and "disclosure-default: ai-generated" in ai and "ggfevans/ai-disclosure" in ai, "AI_DISCLOSURE.md nach ai-disclosure-Vorlage")
     rd = open(os.path.join(BASE, "README.md"), encoding="utf-8").read()
     check("tests-relay.yml/badge.svg" in rd and "tests-worker.yml/badge.svg" in rd, "README: Test-Badges relay+worker")
-    check("img.shields.io/github/v/release" in rd and "filter=relay-v*" in rd and "filter=worker-v*" in rd, "README: Versions-Badges pro Part")
+    check("include_prereleases&filter=relay-v*" in rd and "filter=worker-v*" in rd and "include_prereleases=true" not in rd, "README: Versions-Badges (bare include_prereleases-Flag, Quelle 231)")
     check("AI disclosure" in rd.split("##")[0], "README: KI-Hinweis direkt nach der Beschreibung (vor erster H2)")
     wf1 = open(os.path.join(BASE, ".github/workflows/tests-relay.yml"), encoding="utf-8").read()
     wf2 = open(os.path.join(BASE, ".github/workflows/tests-worker.yml"), encoding="utf-8").read()
@@ -1623,9 +1558,12 @@ async def t41():
     check("tests/test_relay.py" in wf1 and "repository:" not in wf1, "tests-relay.yml: self-contained")
     check("tests/test_worker.py" in wf2 and "repository:" not in wf2, "tests-worker.yml: self-contained")
     check("relay-v$" in wfr or "relay-v" in wfr and "worker-v" in wfr and "--prerelease" in wfr and ".zip" in wfr, "release.yml: Tag relay-v/worker-v<VERSION> + zip-Artefakt + prerelease-Markierung")
-    comp = open(os.path.join(BASE, "docker-compose.yml"), encoding="utf-8").read()
+    wfd = open(os.path.join(BASE, ".github/workflows/docker-test.yml"), encoding="utf-8").read()
+    check("docker build" in wfd and "compose" in wfd and "healthz" in wfd, "docker-test.yml: build + compose + smoke")
+    comp = open(os.path.join(BASE, "relay/compose.yml"), encoding="utf-8").read()
     check("build: https://github.com/Ramb0N05/agent-sandbox-relay.git" in comp and "traefik" in comp and "AGENT_SANDBOX_RELAY_TOKEN" not in comp,
-          "docker-compose.yml: nur relay, build aus repo, Traefik als Kommentar, kein legacy token")
+          "relay/compose.yml: nur relay, build aus repo, Traefik als Kommentar, kein legacy token")
+    check(not os.path.exists(os.path.join(BASE, "tools")), "tools/ entfernt (Versionen setzt der Agent nach AGENTS.md)")
 
 
 

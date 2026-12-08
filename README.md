@@ -6,15 +6,15 @@ AI disclosure: this project is maintained with an AI assistant (Mistral Vibe); s
 
 [![relay tests](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-relay.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-relay.yml?branch=main)
 [![worker tests](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-worker.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-worker.yml?branch=main)
-[![relay version](https://img.shields.io/github/v/release/Ramb0N05/agent-sandbox-relay?include_prereleases=true&filter=relay-v*&label=relay)](https://github.com/Ramb0N05/agent-sandbox-relay/releases)
-[![worker version](https://img.shields.io/github/v/release/Ramb0N05/agent-sandbox-relay?include_prereleases=true&filter=worker-v*&label=worker)](https://github.com/Ramb0N05/agent-sandbox-relay/releases)
+[![relay version](https://img.shields.io/github/v/release/Ramb0N05/agent-sandbox-relay?include_prereleases&filter=relay-v*&label=relay)](https://github.com/Ramb0N05/agent-sandbox-relay/releases)
+[![worker version](https://img.shields.io/github/v/release/Ramb0N05/agent-sandbox-relay?include_prereleases&filter=worker-v*&label=worker)](https://github.com/Ramb0N05/agent-sandbox-relay/releases)
 
 ## Layout
 
 - `relay/` — the relay service (FastAPI): `agent_sandbox_relay.py` entry point, package `relay/relay/`, `Dockerfile`. Version: `relay/relay/VERSION`.
 - `worker/` — the VM side: `vm/vm-install.sh` (host-side install/update), `files/` (vm-bootstrap, agent, vmadmin UI, systemd units), `cloud-init/` (user-data loads only the bootstrap binary). Version: `worker/VERSION`.
 - `tests/` — self-contained test suites (`test_relay.py`, `test_worker.py`, `harness.py`, `stubs/`); run in CI on every push.
-- `docker-compose.yml` — relay stack only (build from this repo; Traefik labels are comments).
+- `relay/compose.yml` — relay stack only (build from this repo; Traefik labels are comments).
 - `AGENTS.md` — conventions for agents/humans working on this repo (stable IDs).
 
 ## How it works
@@ -25,7 +25,7 @@ Worker (libvirt VM on the host): cloud-init writes only the `vm-bootstrap` binar
 
 ## Install
 
-Relay: `docker compose up -d` (see `docker-compose.yml`; build from this repo). Set `AGENT_SANDBOX_ADMIN_PASSWORD` (and optionally `AGENT_SANDBOX_ADMIN_USERNAME`, mTLS fingerprints via `AGENT_SANDBOX_ADMIN_CLIENT_CERT_SHA256`). Data dir via `AGENT_SANDBOX_RELAY_DATA` volume.
+Relay: `docker compose -f relay/compose.yml up -d` (build from this repo). Set `AGENT_SANDBOX_ADMIN_PASSWORD` (and optionally `AGENT_SANDBOX_ADMIN_USERNAME`, mTLS fingerprints via `AGENT_SANDBOX_ADMIN_CLIENT_CERT_SHA256`). Data dir via `AGENT_SANDBOX_RELAY_DATA` volume.
 
 Worker VM (on the libvirt host): `sudo worker/vm/vm-install.sh --domain https://<relay-host> [--worker-token <w-token>] [--admin-password <pw>] [--recreate]` — creates the VM (NoCloud seed ISO), waits for readiness via the vmadmin API, and can update a running VM (`--update`, or in-VM via vmadmin) and reset the web UI password (`--reset-admin-password`, host-gateway only; the password is never stored readably, only its sha256 hash in the VM).
 

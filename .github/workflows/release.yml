@@ -1,6 +1,7 @@
 # Per-part releases after green CI on main. Tag relay-v<VERSION> / worker-v<VERSION>
 # from each part's VERSION file; versions containing '-' are marked pre-release.
-# One zip artifact per release with only the install/run files of that part.
+# One zip artifact per release: install/run files of that part + README.md, LICENSE,
+# AI_DISCLOSURE.md (no tests, workflows, .gitignore, AGENTS.md).
 # An identical version overwrites its own tag/release.
 name: release
 on:
@@ -15,16 +16,16 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: build artifacts (zip per part, install/run files only)
+      - name: build artifacts (zip per part incl. README/LICENSE/AI_DISCLOSURE)
         run: |
           set -e
           RV="$(cat relay/relay/VERSION)"; WV="$(cat worker/VERSION)"
           echo "relay=$RV worker=$WV"
           rm -rf dist && mkdir dist
-          (cd relay && zip -qr ../dist/relay-v$RV.zip Dockerfile agent_sandbox_relay.py relay -x '*__pycache__*')
-          cp docker-compose.yml dist/
-          (cd relay && zip -q ../dist/relay-v$RV.zip ../docker-compose.yml 2>/dev/null) || (cd dist && zip -q relay-v$RV.zip docker-compose.yml)
-          (cd worker && zip -qr ../dist/worker-vWV.zip files vm cloud-init VERSION -x '*__pycache__*')
+          (cd relay && zip -qr ../dist/relay-v$RV.zip . -x '*__pycache__*')
+          (cd worker && zip -qr ../dist/worker-v$WV.zip . -x '*__pycache__*')
+          zip -q dist/relay-v$RV.zip README.md LICENSE AI_DISCLOSURE.md
+          zip -q dist/worker-v$WV.zip README.md LICENSE AI_DISCLOSURE.md
           ls -la dist
       - name: tag + release per part (same version overwrites; '-' => prerelease)
         env:

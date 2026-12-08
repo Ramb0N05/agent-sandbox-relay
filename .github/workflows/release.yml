@@ -1,22 +1,43 @@
-# Per-part releases after green CI on main. Tag relay-v<VERSION> / worker-v<VERSION>
-# from each part's VERSION file; versions containing '-' are marked pre-release.
-# One zip artifact per release: install/run files of that part + README.md, LICENSE,
-# AI_DISCLOSURE.md (no tests, workflows, .gitignore, AGENTS.md).
-# An identical version overwrites its own tag/release.
+# Per-part releases, but ONLY when ALL CI workflows (tests-relay, tests-worker,
+# docker-test) are green for the same head SHA on main. Tag relay-v<VERSION> /
+# worker-v<VERSION> from each part's VERSION file; versions containing '-' are
+# marked pre-release. One zip artifact per release: install/run files of the part
+# + README.md, LICENSE, AI_DISCLOSURE.md (+ API.md for relay). No tests, workflows,
+# .gitignore, AGENTS.md in the zips. An identical version overwrites its own tag/release.
 name: release
 on:
   workflow_run:
-    workflows: ["tests-relay", "tests-worker"]
+    workflows: ["tests-relay", "tests-worker", "docker-test"]
     types: [completed]
 jobs:
   release:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: build artifacts (zip per part incl. README/LICENSE/AI_DISCLOSURE)
+      - name: verify all CI workflows green for this head SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          sha = os.environ["SHA"]; token = os.environ["GH_TOKEN"]
+          ok = True
+          for wf in ("tests-relay", "tests-worker", "docker-test"):
+              url = f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/{wf}.yml/runs?per_page=5"
+              req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"})
+              runs = json.load(urllib.request.urlopen(req))["workflow_runs"]
+              run = next((r for r in runs if r["head_sha"] == sha), None)
+              good = run is not None and run["conclusion"] == "success"
+              print(f"{wf}: {'OK' if good else 'NOT GREEN'} ({run['conclusion'] if run else 'no run'})")
+              ok = ok and good
+          if not ok:
+              raise SystemExit("not all CI workflows green for this SHA - no release")
+          PY
+      - name: build artifacts (zip per part incl. README/LICENSE/AI_DISCLOSURE; relay + API.md)
         run: |
           set -e
           RV="$(cat relay/relay/VERSION)"; WV="$(cat worker/VERSION)"
@@ -24,7 +45,7 @@ jobs:
           rm -rf dist && mkdir dist
           (cd relay && zip -qr ../dist/relay-v$RV.zip . -x '*__pycache__*')
           (cd worker && zip -qr ../dist/worker-v$WV.zip . -x '*__pycache__*')
-          zip -q dist/relay-v$RV.zip README.md LICENSE AI_DISCLOSURE.md
+          zip -q dist/relay-v$RV.zip README.md LICENSE AI_DISCLOSURE.md API.md
           zip -q dist/worker-v$WV.zip README.md LICENSE AI_DISCLOSURE.md
           ls -la dist
       - name: tag + release per part (same version overwrites; '-' => prerelease)
@@ -42,5 +63,5 @@ jobs:
             git tag --force "$TAG" HEAD
             git push origin "$TAG" --force-with-lease
             gh release delete "$TAG" --yes 2>/dev/null || true
-            gh release create "$TAG" $PRE --title "$TAG" --notes "auto-release after green CI on main @ ${{ github.sha }}" dist/$TAG.zip
+            gh release create "$TAG" $PRE --title "$TAG" --notes "auto-release after green CI (tests-relay + tests-worker + docker-test) on main @ ${{ github.event.workflow_run.head_sha }}" dist/$TAG.zip
           done

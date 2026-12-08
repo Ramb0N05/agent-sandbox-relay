@@ -3,7 +3,7 @@
 # on your Traefik instance to get TLS + the public hostname.
 services:
   agent-sandbox-relay:
-    build: https://github.com/Ramb0N05/agent-sandbox-relay.git
+    build: https://github.com/Ramb0N05/agent-sandbox-relay.git#main:relay  # context = relay/ subdir; image contains only the relay (Dockerfile COPYs agent_sandbox_relay.py + relay/)
     # Traefik labels (comments only, enable as needed):
     # labels:
     #   - "traefik.enable=true"

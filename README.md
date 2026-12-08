@@ -1,6 +1,6 @@
 # agent-sandbox-relay
 
-Job-queue service (`relay`) plus the sandbox worker VM (`worker`) it executes jobs on. The relay runs as a Docker service behind Traefik (TLS); the worker is a libvirt VM whose pull agent fetches jobs over the relay API and runs them inside the VM. A file store (gzip+base64 in the relay, raw bytes over the API) and an MCP endpoint for LLM agents are included.
+Job-queue service (`relay`) plus the sandbox worker VM (`worker`) it executes jobs on. The relay runs as a Docker service behind Traefik (TLS); the worker is a libvirt VM whose pull agent fetches jobs over the relay API and runs them inside the VM. A file store and an MCP endpoint for LLM agents are included.
 
 AI disclosure: this project is maintained with an AI assistant (Mistral Vibe); see [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
 
@@ -11,31 +11,82 @@ AI disclosure: this project is maintained with an AI assistant (Mistral Vibe); s
 
 ## Layout
 
-- `relay/` — the relay service (FastAPI): `agent_sandbox_relay.py` entry point, package `relay/relay/`, `Dockerfile`. Version: `relay/relay/VERSION`.
-- `worker/` — the VM side: `vm/vm-install.sh` (host-side install/update), `files/` (vm-bootstrap, agent, vmadmin UI, systemd units), `cloud-init/` (user-data loads only the bootstrap binary). Version: `worker/VERSION`.
-- `tests/` — self-contained test suites (`test_relay.py`, `test_worker.py`, `harness.py`, `stubs/`); run in CI on every push.
-- `relay/compose.yml` — relay stack only (build from this repo; Traefik labels are comments).
-- `AGENTS.md` — conventions for agents/humans working on this repo (stable IDs).
-
-## How it works
-
-Relay (Docker, port 8000 internal, TLS via Traefik): roles with bearer tokens — `worker` (pulls `GET /jobs/next`, posts results, answers control frames on `GET /worker/ctrl/next`), `submitter` (two types: `standard` for the REST API, `mcp` for `POST /mcp`), `admin` (HTTP Basic / optional mTLS for `/admin`). Jobs are long-polled; results carry output (8 MiB cap), stderr separately, agent version; leases with heartbeat; partial results + SSE stream (`GET /jobs/<id>/events`); scheduled jobs (`delay_s`/`run_at`); idempotency keys; LRO submit (202 + Location); round-robin fairness per submitter; batch submit. Queue-independent worker control (control channel): process list, kill by PID (agent PID protected), sysinfo, status, metrics ring (2 h), systemd units (start/restart/stop/status+journal; the agent unit is status-only), reboot with optional delay.
-
-Worker (libvirt VM on the host): cloud-init writes only the `vm-bootstrap` binary; the bootstrap downloads all worker files from the repo at a pinned commit SHA and installs them (packages, units, agent, vmadmin UI on port 80, ttyd on 127.0.0.1:7681 proxied by vmadmin). The agent long-polls the relay on a persistent connection (plus a second connection for control frames), executes jobs with `timeout(1)` (per-job `timeout_s` 1–900, optional cwd/env), heartbeats the lease, posts partials, and logs a history with start/end/duration/output. vmadmin UI: status with 2 h graphs (CPU/RAM/IO/net, scales, hover, averages) and relay-connection LED, history with details, services (systemd start/restart/stop), terminal, settings (single save button with restart detection), update via bootstrap.
+- `relay/` — queue service (FastAPI): `agent_sandbox_relay.py`, package `relay/relay/`, `Dockerfile`, `compose.yml`. Version file: `relay/relay/VERSION`.
+- `worker/` — VM side: `vm/vm-install.sh` (host install/update), `files/` (vm-bootstrap, agent, vmadmin, units), `cloud-init/`. Version file: `worker/VERSION`.
+- `tests/` — self-contained suites (`test_relay.py`, `test_worker.py`, `test_api_live.py`, `harness.py`, `stubs/`), run in CI on every push.
+- `API.md` — exact tabular API reference (also shipped in the relay release zip).
+- `AGENTS.md` — operating conventions with stable IDs. `LICENSE` (0BSD), `AI_DISCLOSURE.md`.
 
 ## Install
 
-Relay: `docker compose -f relay/compose.yml up -d` (build from this repo). Set `AGENT_SANDBOX_ADMIN_PASSWORD` (and optionally `AGENT_SANDBOX_ADMIN_USERNAME`, mTLS fingerprints via `AGENT_SANDBOX_ADMIN_CLIENT_CERT_SHA256`). Data dir via `AGENT_SANDBOX_RELAY_DATA` volume.
+### relay (Docker host with Traefik)
 
-Worker VM (on the libvirt host): `sudo worker/vm/vm-install.sh --domain https://<relay-host> [--worker-token <w-token>] [--admin-password <pw>] [--recreate]` — creates the VM (NoCloud seed ISO), waits for readiness via the vmadmin API, and can update a running VM (`--update`, or in-VM via vmadmin) and reset the web UI password (`--reset-admin-password`, host-gateway only; the password is never stored readably, only its sha256 hash in the VM).
+1. Clone or reference this repo.
+2. Set a strong admin password in `relay/compose.yml` (`AGENT_SANDBOX_ADMIN_PASSWORD`).
+3. Start the stack:
 
-## Use
+```bash
+docker compose -f relay/compose.yml up -d --build
+```
 
-REST: `POST /jobs` (202 + Location; body `{cmd, timeout_s?, cwd?, env?, delay_s?/run_at?}`, header `Idempotency-Key`), `GET /jobs/<id>[/wait|/events]`, `POST /jobs/<id>/cancel`, `POST /jobs/batch`, files `POST/GET /files[/<id>]`, worker control `/worker/*` — full reference: `GET /usage`. MCP: `POST /mcp` with an `mcp`-type submitter token (Streamable HTTP 2025-06-18; tools `sandbox_*` incl. run/job/jobs/upload/download/processes/kill/sysinfo/status/metrics/units/unit_status/unit_action/reboot). Admin UI: `GET /admin` (tabs per submitter for jobs/files, budget graph + worker list with version drift, audit, settings, API docs).
+The compose build context is the repo subdirectory `relay/` (`...git#main:relay`), so the
+image contains only the relay (`Dockerfile` copies `agent_sandbox_relay.py` + `relay/`).
+Traefik routing labels are present as comments — enable them for your public hostname.
+
+4. Create tokens in the admin UI at `https://<relay-host>/admin` (login: admin + password):
+   one **worker** token for the VM, one **submitter** token (type `standard` for REST or
+   `mcp` for MCP) for each sender.
+
+### worker (libvirt host)
+
+On the libvirt host, as root:
+
+```bash
+sudo worker/vm/vm-install.sh \
+  --domain https://<relay-host> \
+  --worker-token <w-token-from-admin-ui> \
+  --admin-password <vmadmin-web-ui-password>
+```
+
+This creates the VM (NoCloud seed ISO), waits for readiness via the vmadmin API
+(`http://<vm-ip>/admin/api/state`), and prints the initial values. Useful flags:
+`--recreate` (drops the existing VM — data loss), `--update` (update a running VM in place
+via the vmadmin API), `--reset-admin-password <pw>` (reset the web UI password without the
+old one; host-gateway only — the password is never stored readably, only its sha256 hash
+in the VM), `--dry-run`, `--loglevel silent|error|warn|info`.
+
+Update a running VM later (in-VM, keeps config):
+
+```bash
+sudo worker/vm/vm-install.sh --update --domain https://<relay-host> --admin-password <pw>
+```
+
+or from inside the VM via the vmadmin UI (Settings → Update).
+
+## Use (operating a running setup)
+
+- **Submit a job** (submitter token): `POST /jobs` — see [API.md](API.md). MCP agents use
+  `POST /mcp` with an `mcp`-type token and the `sandbox_*` tools.
+- **Watch jobs**: `GET /jobs/<id>`, `GET /jobs/<id>/wait`, SSE stream `GET /jobs/<id>/events`;
+  admin UI shows per-submitter tabs with start/end/duration and cancel.
+- **Files**: `POST /files` / `GET /files/<id>`; in the VM use job cmds `FETCH <id> <path>` /
+  `SEND <path>`.
+- **Worker control** (queue-independent): `/worker/processes`, `/worker/processes/<pid>/kill`,
+  `/worker/sysinfo`, `/worker/status`, `/worker/metrics`, `/worker/units…`, `/worker/reboot`.
+- **Relay admin**: `https://<relay-host>/admin` — tokens, jobs, files, audit, settings,
+  budget graph + worker list with version drift, API docs page.
+- **VM admin**: `http://<vm-ip>/` (vmadmin, login with the admin password) — status graphs
+  (2 h CPU/RAM/IO/net with scales, hover, averages) + relay connection LED, history with
+  details, systemd services start/restart/stop, web terminal, settings, update.
 
 ## Tests and releases
 
-`tests/test_relay.py` and `tests/test_worker.py` run in CI on every push (badges above). On green tests, per-part releases are created automatically: tag `relay-v<VERSION>` / `worker-v<VERSION>` (from the part's VERSION file; pre-release versions marked as pre-release) with a zip artifact each containing only the files needed to install/run that part. Same version overwrites its tag/release.
+CI on every push (badges above): `tests-relay.yml` / `tests-worker.yml` (unit suites +
+real-ASGI smoke) and `docker-test.yml` (image build, compose validation, container smoke).
+Releases are created only when **all** CI workflows are green: per-part tag
+`relay-v<VERSION>` / `worker-v<VERSION>` (from each part's VERSION file; `-` ⇒ pre-release)
+plus one zip artifact per part (install/run files + README.md, LICENSE, AI_DISCLOSURE.md;
+relay also API.md). Same version overwrites its own tag/release.
 
 ## License
 

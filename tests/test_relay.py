@@ -1544,8 +1544,8 @@ async def t41():
     lic = open(os.path.join(BASE, "LICENSE"), encoding="utf-8").read()
     check("Permission to use, copy, modify" in lic, "LICENSE: 0BSD")
     ag = open(os.path.join(BASE, "AGENTS.md"), encoding="utf-8").read()
-    check("[CONV-VERSION-1]" in ag and "[CONV-BUMP-1]" in ag and "[CONV-LANG-1]" in ag and "[CONV-COMMIT-1]" in ag and "Assisted-by: Vibe" in ag,
-          "AGENTS.md: Konventionen mit stabilen IDs + Assisted-by-Trailer")
+    check("[CONV-VERSION-1]" in ag and "[CONV-BUMP-1]" in ag and "[CONV-LANG-1]" in ag and "[CONV-COMMIT-1]" in ag and "[CONV-TEST-3]" in ag and "Assisted-by: Vibe" in ag,
+          "AGENTS.md: Konventionen mit stabilen IDs inkl. Tests-nur-ueber-Workflows + Assisted-by-Trailer")
     ai = open(os.path.join(BASE, "AI_DISCLOSURE.md"), encoding="utf-8").read()
     check("Assisted-by: Vibe" in ai and "disclosure-default: ai-generated" in ai and "ggfevans/ai-disclosure" in ai, "AI_DISCLOSURE.md nach ai-disclosure-Vorlage")
     rd = open(os.path.join(BASE, "README.md"), encoding="utf-8").read()
@@ -1561,8 +1561,15 @@ async def t41():
     wfd = open(os.path.join(BASE, ".github/workflows/docker-test.yml"), encoding="utf-8").read()
     check("docker build" in wfd and "compose" in wfd and "healthz" in wfd, "docker-test.yml: build + compose + smoke")
     comp = open(os.path.join(BASE, "relay/compose.yml"), encoding="utf-8").read()
-    check("build: https://github.com/Ramb0N05/agent-sandbox-relay.git" in comp and "traefik" in comp and "AGENT_SANDBOX_RELAY_TOKEN" not in comp,
-          "relay/compose.yml: nur relay, build aus repo, Traefik als Kommentar, kein legacy token")
+    check("build: https://github.com/Ramb0N05/agent-sandbox-relay.git#main:relay" in comp and "traefik" in comp and "AGENT_SANDBOX_RELAY_TOKEN" not in comp,
+          "relay/compose.yml: build context = repo#main:relay (Container enthaelt nur relay), Traefik kommentiert, kein legacy token")
+    check(os.path.exists(os.path.join(BASE, "API.md")), "API.md am Root vorhanden")
+    check("| Method | Path |" in open(os.path.join(BASE, "API.md"), encoding="utf-8").read(), "API.md: tabellarische Endpunkt-Beschreibung")
+    check("API.md" in wfr, "release.yml: API.md im relay-Artefakt")
+    check('workflows: ["tests-relay", "tests-worker", "docker-test"]' in wfr and "head_sha" in wfr, "release.yml: nur wenn ALLE CI-Workflows (inkl. docker-test) gruen")
+    check("test_api_live.py" in wf1 and "pip install fastapi==0.162.0" in wf1, "tests-relay.yml: reale Deps + real-ASGI-Test")
+    rd2 = rd
+    check("```bash" in rd2 and "## Install" in rd2 and "### relay" in rd2 and "### worker" in rd2 and "## Use" in rd2, "README: Codebloecke, Install in Schritten, Abschnitt pro Teil, Use-Abschnitt")
     check(not os.path.exists(os.path.join(BASE, "tools")), "tools/ entfernt (Versionen setzt der Agent nach AGENTS.md)")
 
 

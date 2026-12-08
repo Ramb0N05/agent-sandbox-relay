@@ -1,4 +1,6 @@
 # CI for the relay part (single branch main). Self-contained: no external repos.
+# Installs the pinned real deps so tests/test_api_live.py runs against real ASGI
+# (no stubs); the stub-based unit suite still runs (works with or without real deps).
 name: tests-relay
 on:
   push:
@@ -11,4 +13,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python3 tests/test_relay.py
+      - name: install pinned runtime deps (for the real-ASGI test)
+        run: pip install fastapi==0.162.0 uvicorn==0.54.0 pydantic==2.14.2 httpx
+      - name: unit tests (stub-harness)
+        run: python3 tests/test_relay.py
+      - name: real-ASGI smoke test (no stubs)
+        run: python3 tests/test_api_live.py

@@ -25,6 +25,8 @@ Operating rules for agents and humans working on this repository. Every rule is 
 ## Tests
 
 - [CONV-TEST-1] Add tests for every new feature in the matching runner (`tests/test_relay.py` or `tests/test_worker.py`); runners exit non-zero on failure and CI gates on them.
+- [CONV-TEST-3] Always run tests via the GitHub workflows and wait for their status; on failure, fix and rerun; in the local sandbox only run short tests.
+- [CONV-TEST-4] In CI the pinned real deps are installed, so `tests/test_api_live.py` runs against real ASGI (no stubs); locally the stub harness is the fallback.
 - [CONV-TEST-2] A docker workflow (`.github/workflows/docker-test.yml`) builds the relay image, validates the compose file, and smoke-tests a running container (healthz, token creation, job roundtrip).
 
 ## Releases

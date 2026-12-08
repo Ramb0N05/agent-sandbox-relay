@@ -1571,6 +1571,20 @@ async def t41():
     rd2 = rd
     check("```bash" in rd2 and "## Install" in rd2 and "### relay" in rd2 and "### worker" in rd2 and "## Use" in rd2, "README: Codebloecke, Install in Schritten, Abschnitt pro Teil, Use-Abschnitt")
     check(not os.path.exists(os.path.join(BASE, "tools")), "tools/ entfernt (Versionen setzt der Agent nach AGENTS.md)")
+    # 61st round: agent client script at repo root - placeholders only, no secrets/URLs (CONV-GIT-2)
+    cli = os.path.join(BASE, "relay_agent_client.py")
+    check(os.path.exists(cli), "relay_agent_client.py am Root vorhanden")
+    if os.path.exists(cli):
+        src = open(cli, encoding="utf-8").read()
+        check('"<SUBMIT_TOKEN>"' in src and '"https://<RELAY_HOST>"' in src and 'RELAY_BASE_URL' in src and 'RELAY_SUBMIT_TOKEN' in src,
+              "relay_agent_client.py: BASE_URL/TOKEN als Platzhalter + Env-Override")
+        check("neuland" not in src and not any(len(t) > 20 and t.startswith("s-") for t in src.replace('"', " ").split()),
+              "relay_agent_client.py: kein echter Token / keine interne URL im Repo (CONV-GIT-2)")
+        check("def run(" in src and "def events(" in src and "def usage(" in src and "def vm_put(" in src and "def kill(" in src,
+              "relay_agent_client.py: alle Submitter-Features als Funktionen (run/events/usage/vm_put/kill)")
+        r = subprocess.run([sys.executable, "-m", "py_compile", cli], capture_output=True, text=True)
+        check(r.returncode == 0, "relay_agent_client.py: py_compile OK")
+    check("relay_agent_client.py" in rd, "README: Agent-Client im Layout + eigener Abschnitt")
 
 
 

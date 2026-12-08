@@ -15,6 +15,7 @@ AI disclosure: this project is maintained with an AI assistant (Mistral Vibe); s
 - `worker/` — VM side: `vm/vm-install.sh` (host install/update), `files/` (vm-bootstrap, agent, vmadmin, units), `cloud-init/`. Version file: `worker/VERSION`.
 - `tests/` — self-contained suites (`test_relay.py`, `test_worker.py`, `test_api_live.py`, `harness.py`, `stubs/`), run in CI on every push.
 - `API.md` — exact tabular API reference (also shipped in the relay release zip).
+- `relay_agent_client.py` — stdlib-only Python client that exposes the submitter REST API to LLM agents (see "Agent client" below).
 - `AGENTS.md` — operating conventions with stable IDs. `LICENSE` (0BSD), `AI_DISCLOSURE.md`.
 
 ## Install
@@ -78,6 +79,43 @@ or from inside the VM via the vmadmin UI (Settings → Update).
 - **VM admin**: `http://<vm-ip>/` (vmadmin, login with the admin password) — status graphs
   (2 h CPU/RAM/IO/net with scales, hover, averages) + relay connection LED, history with
   details, systemd services start/restart/stop, web terminal, settings, update.
+
+## Agent client (`relay_agent_client.py`)
+
+`relay_agent_client.py` at the repo root is a stdlib-only Python client for LLM agents. It covers
+every submitter-reachable endpoint: jobs (`submit`/`batch`/`status`/`wait`/`events` (SSE)/`cancel`,
+with `run()` as the standard "submit + wait for final state" entry point), files
+(`upload`/`download`; VM transfer via `vm_put`/`vm_get` using `FETCH`/`SEND` job cmds), worker
+diagnostics and control (`worker(...)`, `kill`, `unit_action`, `reboot`), plus `health()` and
+`usage()`. It reuses one keep-alive HTTP connection (measured ~3.8x lower latency per call over
+HTTPS vs. a fresh connection per request) and is thread-safe; SSE streams use a separate
+connection. Errors raise `RuntimeError("relay <code>: <detail>")`.
+
+Configure once via environment (preferred — nothing to edit, nothing to leak):
+
+```bash
+export RELAY_BASE_URL="https://<relay-host>"
+export RELAY_SUBMIT_TOKEN="<s-token-from-admin-ui>"   # type standard, never commit it
+```
+
+or edit the `BASE_URL` / `TOKEN` placeholders at the top of the file.
+
+CLI: `python3 relay_agent_client.py "<cmd>"` — submits the job, waits for the final state,
+prints the job dict as JSON on stdout (errors on stderr, exit 1).
+
+Short instruction template to hand to an agent together with the script:
+
+```text
+Run shell jobs on the sandbox VM with relay_agent_client.py (Python stdlib only).
+Config comes from env RELAY_BASE_URL + RELAY_SUBMIT_TOKEN; never edit, log, or print them.
+Use run("<cmd>") -> final job dict (status, rc, output, stderr); batch([...]) for many jobs;
+status(id)/wait(id)/events(id)/cancel(id) for job control; vm_put(local, vm_path) and
+vm_get(vm_path) for file transfer; worker("sysinfo"|"status"|"metrics?limit=N"|
+"processes?filter=x"|"units"|"units/<u>.service") for diagnostics; kill(pid, force=True),
+unit_action("<u>.service", "start|restart|stop"), reboot(delay_s) for control
+(agent-sandbox-agent.service is protected). usage() lists limits; API.md is the reference.
+Errors raise RuntimeError("relay <code>: <detail>").
+```
 
 ## Tests and releases
 

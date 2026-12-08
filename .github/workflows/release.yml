@@ -115,5 +115,5 @@ jobs:
             fi
             gh release edit "$TAG" $PRE --title "$TAG" --notes "$NOTES"
             gh release upload "$TAG" dist/"$TAG".zip --clobber || { sleep 2; gh release upload "$TAG" dist/"$TAG".zip --clobber; }
-            gh release view "$TAG" --jq '.tag_name + " prerelease=" + (.prerelease|tostring) + " assets=" + (.assets|length|tostring)'
+            gh release view "$TAG" --json tagName,isPrerelease,assets --jq '"\(.tagName) prerelease=\(.isPrerelease) assets=\(.assets|length)"'
           done

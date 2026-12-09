@@ -5,12 +5,13 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import secrets
 import time
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
@@ -26,6 +27,8 @@ except OSError:
     VERSION_RELAY = "?"
 
 _TEMPLATE = os.path.join(os.path.dirname(__file__), "templates", "admin.html")
+# 62nd round: i18n - flat JSON key->string per language in relay/lang/<lang>.json (served to the admin UI)
+_LANG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lang")
 
 
 class TokenCreate(BaseModel):
@@ -73,6 +76,22 @@ async def admin_page():
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
     })
+
+
+@router.get("/admin/lang/{lang}.json")
+async def admin_lang(lang: str):
+    # only static UI strings (no secrets) - no auth, so the login page can load the dict too;
+    # no-store so a language change never needs a hard reload (Strg+F5)
+    if not re.fullmatch(r"[a-z]{2}", lang):
+        raise HTTPException(status_code=404)
+    try:
+        with open(os.path.join(_LANG_DIR, lang + ".json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        raise HTTPException(status_code=404)
+    return JSONResponse(data, headers={"Cache-Control": "no-store",
+                                       "X-Content-Type-Options": "nosniff",
+                                       "Referrer-Policy": "no-referrer"})
 
 
 @router.get("/admin/api/state")

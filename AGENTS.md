@@ -27,11 +27,11 @@ Operating rules for agents and humans working on this repository. Every rule is 
 - [CONV-TEST-1] Add tests for every new feature in the matching runner (`tests/test_relay.py` or `tests/test_worker.py`); runners exit non-zero on failure and CI gates on them.
 - [CONV-TEST-3] Always run tests via the GitHub workflows and wait for their status; on failure, fix and rerun; in the local sandbox only run short tests.
 - [CONV-TEST-4] In CI the pinned real deps are installed, so `tests/test_api_live.py` runs against real ASGI (no stubs); locally the stub harness is the fallback.
-- [CONV-TEST-2] A docker workflow (`.github/workflows/docker-test.yml`) builds the relay image, validates the compose file, and smoke-tests a running container (healthz, token creation, job roundtrip).
+- [CONV-TEST-2] A docker workflow (`.github/workflows/docker-test.yml`) builds the relay image, validates the compose file, and smoke-tests a running container (healthz, token creation, job roundtrip). A live-test workflow (`.github/workflows/live-test.yml`) additionally runs the relay image plus the container worker image (`worker/container/`) as real containers and asserts a full REST + MCP roundtrip; it is a required release gate like the other CI workflows.
 
 ## Releases
 
-- [CONV-RELEASE-1] On green CI, `.github/workflows/release.yml` creates one tag+release per program part: `relay-v<VERSION>` / `worker-v<VERSION>` from the part's VERSION file.
+- [CONV-RELEASE-1] On green CI (tests-relay, tests-worker, docker-test, live-test), `.github/workflows/release.yml` creates one tag+release per program part: `relay-v<VERSION>` / `worker-v<VERSION>` from the part's VERSION file.
 - [CONV-RELEASE-2] Versions containing `-` are marked as pre-releases.
 - [CONV-RELEASE-3] Each release carries one zip artifact with the files needed to install/run that part plus README.md, LICENSE and AI_DISCLOSURE.md (no tests, workflows, .gitignore, AGENTS.md).
 - [CONV-RELEASE-4] An identical version overwrites its own tag/release.

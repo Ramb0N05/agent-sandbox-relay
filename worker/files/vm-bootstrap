@@ -21,7 +21,7 @@ D="/tmp/vm-bootstrap.d"
 # volle Paketliste der VM-Umgebung (einzige Quelle; user-data installiert nur curl+ca-certificates,
 # damit der Bootstrap selbst laden kann)
 PACKAGES="git curl ca-certificates inetutils jq ttyd lrzsz python3 cloud-utils"
-FILES="files/agent-sandbox-agent files/vmadmin files/agent-sandbox-agent.service files/vm-admin.service files/ttyd-worker.service cloud-init/sandbox-worker-user-data.yaml VERSION"
+FILES="files/agent-sandbox-agent files/vmadmin files/agent-sandbox-agent.service files/vm-admin.service files/ttyd-worker.service cloud-init/sandbox-worker-user-data.yaml lang/de.json lang/en.json VERSION"
 
 # worker-HEAD -> Commit-SHA (immutable raw-URL)
 sha="$(curl -fsSL "https://api.github.com/repos/$REPO/commits/worker" 2>/dev/null | grep -oE '"sha": *"[0-9a-f]{40}"' | head -1 | grep -oE '[0-9a-f]{40}')" || true
@@ -50,6 +50,10 @@ install -o worker -g worker -m 0700 "$D/files_vmadmin" /usr/local/bin/vmadmin
 install -o root -g root -m 0644 "$D/files_agent-sandbox-agent.service" /etc/systemd/system/agent-sandbox-agent.service
 install -o root -g root -m 0644 "$D/files_vm-admin.service" /etc/systemd/system/vm-admin.service
 install -o root -g root -m 0644 "$D/files_ttyd-worker.service" /etc/systemd/system/ttyd-worker.service
+# 62nd round: i18n-Sprachdateien des vmadmin-UI (worker/lang/<lang>.json)
+mkdir -p /usr/local/share/vmadmin/lang
+install -o root -g root -m 0644 "$D/lang_de.json" /usr/local/share/vmadmin/lang/de.json
+install -o root -g root -m 0644 "$D/lang_en.json" /usr/local/share/vmadmin/lang/en.json
 
 # cloud-init-Extras (wie bei Erstprovision): Pakete, ssh entfernen, serial-getty-Autologin, Aliase
 pacman -S --noconfirm --needed $PACKAGES

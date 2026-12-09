@@ -1,0 +1,45 @@
+# Container worker stack (62nd round): Arch-based alternative to the libvirt VM worker.
+# Builds from this repository (context = worker/ subdir, like the relay's compose uses
+# ...git#main:relay). Hardening mirrors the VM setup where a container can express it:
+# non-root numeric user, read-only root fs + tmpfs for writable paths, all capabilities
+# dropped, no-new-privileges, pids/mem/cpu limits, default seccomp (never unconfined),
+# NO published ports (the worker only needs OUTBOUND to the relay - like the VM's NAT
+# without DNAT), no docker.sock, no sshd in the image.
+#
+# Lower isolation than the VM: a container shares the host kernel (namespaces + seccomp,
+# not a VM boundary), so a kernel exploit breaks out where the VM would not. Prefer the
+# VM worker when the sandbox boundary matters; use the container for lighter setups.
+services:
+  sandbox-worker:
+    build:
+      context: https://github.com/Ramb0N05/agent-sandbox-relay.git#main:worker  # context = worker/; Dockerfile: container/Dockerfile
+      dockerfile: container/Dockerfile
+    # Token + Endpoint kommen aus der Umgebung (nie im Repo committen), z.B. via .env:
+    #   AGENT_SANDBOX_ENDPOINT=https://<relay-host>
+    #   AGENT_SANDBOX_TOKEN=<w-token-aus-der-relay-verwaltung>
+    environment:
+      AGENT_SANDBOX_ENDPOINT: ${AGENT_SANDBOX_ENDPOINT:?set AGENT_SANDBOX_ENDPOINT}
+      AGENT_SANDBOX_TOKEN: ${AGENT_SANDBOX_TOKEN:?set AGENT_SANDBOX_TOKEN}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /run/agent-sandbox:rw,noexec,nosuid,size=16m  # endpoint/token/history/metrics des Agenten
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 2g
+    cpus: "2.0"
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # KEINE ports: der Worker braucht nur ausgehend zum Relay (Default-Bridge reicht).
+    # Soll Relay + Worker im selben internen Netz laufen, hier ein Netz ergaenzen, z.B.:
+    # networks: [sandbox]
+    # networks:
+    #   sandbox:
+    #     external: true  # dasselbe Netz wie der Relay-Container, Endpoint dann http://<relay-alias>:8000

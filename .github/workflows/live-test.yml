@@ -1,0 +1,70 @@
+# Live test (62nd round): real Docker containers end-to-end - the relay image (relay/)
+# plus the container worker image (worker/, Arch) on a shared network. A job is
+# submitted via REST and via MCP (POST /mcp) and actually executed by the worker
+# container; results are asserted. Required for releases (release.yml waits for this
+# workflow too). Docker + compose v2 are preinstalled on GitHub-hosted ubuntu runners.
+name: live-test
+on:
+  push:
+  pull_request:
+jobs:
+  live-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build images (relay + container worker)
+        run: |
+          set -e
+          docker build -t relay-live relay/
+          docker build -t worker-live -f worker/container/Dockerfile worker/
+      - name: validate compose stacks (relay + container worker)
+        run: |
+          set -e
+          docker compose -f relay/compose.yml config --quiet && echo "relay compose OK"
+          AGENT_SANDBOX_ENDPOINT=https://relay.example AGENT_SANDBOX_TOKEN=w-test-token-123 \
+            docker compose -f worker/container/compose.yml config --quiet && echo "worker container compose OK"
+      - name: run relay + worker containers and live-test the full roundtrip
+        run: |
+          set -e
+          docker network create live-net
+          trap 'docker rm -f relay-live worker-live >/dev/null 2>&1 || true; docker network rm live-net >/dev/null 2>&1 || true' EXIT
+          docker run -d --name relay-live --network live-net -p 18001:8000 \
+            -e AGENT_SANDBOX_ADMIN_PASSWORD=ci-live-pw \
+            -e AGENT_SANDBOX_RELAY_DATA=/data \
+            -e AGENT_SANDBOX_RELAY_POLL=2 \
+            -v relay-live-data:/data relay-live
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:18001/healthz >/dev/null && break || sleep 2
+          done
+          curl -fsS http://127.0.0.1:18001/healthz
+          # Tokens anlegen: worker + submitter (standard) + submitter (mcp)
+          W=$(curl -fsS -u admin:ci-live-pw -X POST http://127.0.0.1:18001/admin/api/tokens -H 'Content-Type: application/json' -d '{"role":"worker","name":"live-w"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+          WID=$(curl -fsS -u admin:ci-live-pw http://127.0.0.1:18001/admin/api/tokens | python3 -c 'import sys,json;print(json.load(sys.stdin)["workers"][0]["id"])')
+          S=$(curl -fsS -u admin:ci-live-pw -X POST http://127.0.0.1:18001/admin/api/tokens -H 'Content-Type: application/json' -d "{\"role\":\"submitter\",\"name\":\"live-s\",\"worker_id\":\"$WID\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+          M=$(curl -fsS -u admin:ci-live-pw -X POST http://127.0.0.1:18001/admin/api/tokens -H 'Content-Type: application/json' -d "{\"role\":\"submitter\",\"name\":\"live-m\",\"worker_id\":\"$WID\",\"type\":\"mcp\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+          # Container-Worker starten (Endpoint = Relay-Container im internen Netz)
+          docker run -d --name worker-live --network live-net \
+            -e AGENT_SANDBOX_ENDPOINT=http://relay-live:8000 \
+            -e AGENT_SANDBOX_TOKEN="$W" worker-live
+          sleep 3
+          docker logs worker-live | tail -5 || true
+          # 1) REST roundtrip: submit -> worker container fuehrt aus -> wait -> done
+          JID=$(curl -fsS -X POST http://127.0.0.1:18001/jobs -H "Authorization: Bearer $S" -H 'Content-Type: application/json' -d '{"cmd":"echo live-ok"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+          OUT=$(curl -fsS "http://127.0.0.1:18001/jobs/$JID/wait?timeout=60" -H "Authorization: Bearer $S" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["status"],d["output"].strip())')
+          echo "REST live job: $OUT"
+          [ "$OUT" = "done live-ok" ]
+          # 2) MCP live: initialize + tools/list + sandbox_run (wait) + sandbox_batch + sandbox_cancel
+          MCP='Accept: application/json, text/event-stream'
+          INIT=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}')
+          echo "$INIT" | python3 -c 'import sys,json;r=json.load(sys.stdin)["result"];assert r["protocolVersion"]=="2025-06-18" and "tools" in r["capabilities"],r'
+          N=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | python3 -c 'import sys,json;t=json.load(sys.stdin)["result"]["tools"];print(len(t));assert len({x["name"] for x in t})==18')
+          RUN=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sandbox_run","arguments":{"cmd":"echo mcp-live","wait":true,"timeout_s":60}}}')
+          echo "$RUN" | python3 -c 'import sys,json;r=json.load(sys.stdin)["result"];assert r["isError"] is False,s=r;c=r["structuredContent"];assert c["status"]=="done" and c["output"].strip()=="mcp-live",c;print("mcp sandbox_run:",c["status"],c["output"].strip())'
+          B=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sandbox_batch","arguments":{"cmds":[{"cmd":"echo b1"},{"cmd":"echo b2"}],"wait":true,"timeout_s":60}}}')
+          echo "$B" | python3 -c 'import sys,json;c=json.load(sys.stdin)["result"]["structuredContent"];assert c["count"]==2 and all(r["status"]=="done" for r in c["results"]),c;print("mcp sandbox_batch: 2 done")'
+          C=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"sandbox_run","arguments":{"cmd":"sleep 30","wait":false}}}')
+          CJID=$(echo "$C" | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"]["structuredContent"]["id"])')
+          sleep 2
+          CC=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"sandbox_cancel\",\"arguments\":{\"id\":\"$CJID\"}}}")
+          echo "$CC" | python3 -c 'import sys,json;c=json.load(sys.stdin)["result"]["structuredContent"];assert c["status"]=="cancelled",c;print("mcp sandbox_cancel: cancelled")'
+          echo "LIVE TEST OK"

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sandbox-relay Verwaltung</title>
+<title>sandbox-relay Verwaltung</title> <!-- replaced by applyLang() with t("app.title") -->
 <style>
 :root{
   --bg:#0f1216;--panel:#171b21;--panel2:#1d222a;--line:#2a313b;--text:#e6e9ee;
@@ -108,17 +108,17 @@ table.rwd td.cmdcell{font-size:.8rem}
 <body>
 
 <header>
-  <h1>sandbox-relay <span>Verwaltung</span></h1>
+  <h1>sandbox-relay <span data-i18n="app.title.span">Verwaltung</span></h1>
   <div class="muted" id="mode"></div>
   <nav id="nav">
-    <button data-page="status">Status</button>
-    <button data-page="tokens">Tokens</button>
-    <button data-page="jobs">Jobs</button>
-    <button data-page="dateien">Dateien</button>
-    <button data-page="audit">Protokoll</button>
-    <button data-page="api">API-Doku</button>
-    <button data-page="einstellungen">Einstellungen</button>
-    <button data-page="logout">Logout</button>
+    <button data-page="status" data-i18n="nav.status">Status</button>
+    <button data-page="tokens" data-i18n="nav.tokens">Tokens</button>
+    <button data-page="jobs" data-i18n="nav.jobs">Jobs</button>
+    <button data-page="dateien" data-i18n="nav.dateien">Dateien</button>
+    <button data-page="audit" data-i18n="nav.audit">Protokoll</button>
+    <button data-page="api" data-i18n="nav.api">API-Doku</button>
+    <button data-page="einstellungen" data-i18n="nav.einstellungen">Einstellungen</button>
+    <button data-page="logout" data-i18n="nav.logout">Logout</button>
   </nav>
 </header>
 
@@ -126,192 +126,199 @@ table.rwd td.cmdcell{font-size:.8rem}
 
 <section class="page" id="page-login">
   <div class="card" id="login">
-    <h2 style="margin-top:0">Login</h2>
+    <h2 style="margin-top:0" data-i18n="login.title">Login</h2>
     <p class="muted" id="loginmsg"></p>
-    <label>Nutzername <input id="user" placeholder="Nutzername" value="admin" autocomplete="username"></label>
-    <label>Passwort <input type="password" id="pw" placeholder="Passwort" autocomplete="current-password"></label>
-    <button class="primary" id="btn-login">Anmelden</button>
+    <label><span data-i18n="login.user">Nutzername</span> <input id="user" data-i18n-ph="login.user.ph" placeholder="Nutzername" value="admin" autocomplete="username"></label>
+    <label><span data-i18n="login.pw">Passwort</span> <input type="password" id="pw" data-i18n-ph="login.pw.ph" placeholder="Passwort" autocomplete="current-password"></label>
+    <button class="primary" id="btn-login" data-i18n="login.btn">Anmelden</button>
   </div>
 </section>
 
 <section class="page" id="page-status">
-  <h2>Status</h2>
+  <h2 data-i18n="status.title">Status</h2>
   <div class="row">
-    <label class="row" style="gap:.35rem"><input type="checkbox" id="auto" checked> Auto-Refresh alle <input type="number" id="auto-int" min="1" max="30" value="5" style="width:4.5em"> s</label>
-    <button id="btn-status-refresh">Aktualisieren</button>
+    <label class="row" style="gap:.35rem"><input type="checkbox" id="auto" checked> <span data-i18n="status.auto">Auto-Refresh alle</span> <input type="number" id="auto-int" min="1" max="30" value="5" style="width:4.5em"> <span data-i18n="status.auto.unit">s</span></label>
+    <button id="btn-status-refresh" data-i18n="status.refresh">Aktualisieren</button>
     <span class="muted" id="status-ts"></span>
   </div>
   <div class="grid">
-    <div class="stat"><b id="st-workers">-</b><small>Workers</small></div>
-    <div class="stat"><b id="st-submitters">-</b><small>Submitters</small></div>
-    <div class="stat"><b id="st-jobs">-</b><small>Jobs im Store</small></div>
-    <div class="stat"><b id="st-files">-</b><small>Dateien im Store</small></div>
+    <div class="stat"><b id="st-workers">-</b><small data-i18n="status.workers">Workers</small></div>
+    <div class="stat"><b id="st-submitters">-</b><small data-i18n="status.submitters">Submitters</small></div>
+    <div class="stat"><b id="st-jobs">-</b><small data-i18n="status.jobs">Jobs im Store</small></div>
+    <div class="stat"><b id="st-files">-</b><small data-i18n="status.files">Dateien im Store</small></div>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">Speicherbudget (Output + Dateien) - Verlauf letzte 2 h <span class="muted">(Sample alle 5 s)</span></h3>
+    <h3 style="margin-top:0"><span data-i18n="status.budget.title">Speicherbudget (Output + Dateien) - Verlauf letzte 2 h</span> <span class="muted" id="status-budget-sample">(Sample alle 5 s)</span></h3>
     <canvas id="budget-graph" style="width:100%;height:180px;border:1px solid var(--line);border-radius:6px"></canvas>
     <div id="budget-tip" style="display:none;position:fixed;pointer-events:none;background:#111;border:1px solid #555;border-radius:6px;padding:.3rem .5rem;font-size:.8rem;z-index:9"></div>
     <p class="muted" id="st-budget"></p>
     <p class="muted" id="st-budget-avg"></p>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">Verbundene Worker</h3>
-    <table id="workerstab" class="rwd"><thead><tr><th>Name</th><th>ID</th><th>letzter Kontakt (vor)</th><th>Long-Polls offen</th><th>Online</th></tr></thead><tbody></tbody></table>
+    <h3 style="margin-top:0" data-i18n="status.workers.title">Verbundene Worker</h3>
+    <table id="workerstab" class="rwd"><thead><tr><th data-i18n="th.name">Name</th><th data-i18n="th.id">ID</th><th data-i18n="th.lastseen">letzter Kontakt (vor)</th><th data-i18n="th.polls">Long-Polls offen</th><th data-i18n="th.online">Online</th></tr></thead><tbody></tbody></table>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">Konfiguration</h3>
-    <p class="muted">erledigte Jobs je Submitter angezeigt: <span id="st-exec" class="mono"></span></p>
+    <h3 style="margin-top:0" data-i18n="status.config.title">Konfiguration</h3>
+    <p class="muted"><span data-i18n="status.config.exec">erledigte Jobs je Submitter angezeigt:</span> <span id="st-exec" class="mono"></span></p>
   </div>
 </section>
 
 <section class="page" id="page-tokens">
-  <h2>Workers <span class="muted">(VM-Agenten)</span></h2>
-  <div class="row"><button class="primary" id="btn-addw">Worker anlegen</button></div>
-  <table id="wtab" class="rwd"><thead><tr><th>Name</th><th>ID</th><th>angelegt</th><th>Aktionen</th></tr></thead><tbody></tbody></table>
-  <h2>Submitters <span class="muted">(Absender, je einem Worker zugeordnet)</span></h2>
-  <div class="row"><button class="primary" id="btn-adds">Submitter anlegen</button></div>
-  <table id="stab" class="rwd"><thead><tr><th>Name</th><th>ID</th><th>Worker</th><th>angelegt</th><th>Aktionen</th></tr></thead><tbody></tbody></table>
+  <h2><span data-i18n="tokens.workers.title">Workers</span> <span class="muted" data-i18n="tokens.workers.sub">(VM-Agenten)</span></h2>
+  <div class="row"><button class="primary" id="btn-addw" data-i18n="tokens.addw">Worker anlegen</button></div>
+  <table id="wtab" class="rwd"><thead><tr><th data-i18n="th.name">Name</th><th data-i18n="th.id">ID</th><th data-i18n="th.created">angelegt</th><th data-i18n="th.actions">Aktionen</th></tr></thead><tbody></tbody></table>
+  <h2><span data-i18n="tokens.submitters.title">Submitters</span> <span class="muted" data-i18n="tokens.submitters.sub">(Absender, je einem Worker zugeordnet)</span></h2>
+  <div class="row"><button class="primary" id="btn-adds" data-i18n="tokens.adds">Submitter anlegen</button></div>
+  <table id="stab" class="rwd"><thead><tr><th data-i18n="th.name">Name</th><th data-i18n="th.id">ID</th><th data-i18n="th.worker">Worker</th><th data-i18n="th.created">angelegt</th><th data-i18n="th.actions">Aktionen</th></tr></thead><tbody></tbody></table>
   <div id="tokbox" hidden></div>
 </section>
 
 <section class="page" id="page-jobs">
-  <h2>Jobs je Submitter</h2>
-  <div class="row"><button id="btn-jobs-refresh">Aktualisieren</button></div>
+  <h2 data-i18n="jobs.title">Jobs je Submitter</h2>
+  <div class="row"><button id="btn-jobs-refresh" data-i18n="jobs.refresh">Aktualisieren</button></div>
   <div id="jobtabs" class="row" style="flex-wrap:wrap;gap:.3rem;margin:.4rem 0"></div>
   <div id="jobs"></div>
 </section>
 
 <section class="page" id="page-dateien">
-  <h2>Dateien je Submitter</h2>
-  <p class="muted">queued: Inhalt per Dialog vollständig sichtbar; übertragen: nur Pfad (Deckel wie bei Jobs: <span id="file-deckel" class="mono"></span>).</p>
-  <div class="row"><button id="btn-files-refresh">Aktualisieren</button></div>
+  <h2 data-i18n="dateien.title">Dateien je Submitter</h2>
+  <p class="muted"><span id="dateien-hint-text">queued: Inhalt per Dialog vollständig sichtbar; übertragen: nur Pfad (Deckel wie bei Jobs:</span> <span id="file-deckel" class="mono"></span>).</p>
+  <div class="row"><button id="btn-files-refresh" data-i18n="dateien.refresh">Aktualisieren</button></div>
   <div id="filetabs" class="row" style="flex-wrap:wrap;gap:.3rem;margin:.4rem 0"></div>
   <div id="files"></div>
 </section>
 
 <section class="page" id="page-audit">
-  <h2>Protokoll <span class="muted">(Audit, neueste zuerst)</span></h2>
+  <h2><span data-i18n="audit.title">Protokoll</span> <span class="muted" data-i18n="audit.sub">(Audit, neueste zuerst)</span></h2>
   <div class="row">
-    <label class="row" style="gap:.35rem">Zeilen
+    <label class="row" style="gap:.35rem"><span data-i18n="audit.lines">Zeilen</span>
       <select id="audit-limit"><option>10</option><option selected>50</option><option>100</option><option>200</option></select>
     </label>
-    <button id="btn-audit-refresh">Aktualisieren</button>
+    <button id="btn-audit-refresh" data-i18n="audit.refresh">Aktualisieren</button>
   </div>
-  <table id="atab" class="rwd"><thead><tr><th>Zeit (lokal)</th><th>Ereignis</th><th>Details</th></tr></thead><tbody></tbody></table>
+  <table id="atab" class="rwd"><thead><tr><th data-i18n="th.time">Zeit (lokal)</th><th data-i18n="th.event">Ereignis</th><th data-i18n="th.details">Details</th></tr></thead><tbody></tbody></table>
 </section>
 
 <section class="page" id="page-api">
-  <h2>API-Dokumentation</h2>
-  <p class="muted">Inhalt aus <span class="mono">GET /admin/api/usage</span> - dieselbe Struktur wie <span class="mono">GET /usage</span> des Relays.</p>
-  <div id="apidoc"><p class="muted">Lade ...</p></div>
+  <h2 data-i18n="api.title">API-Dokumentation</h2>
+  <p class="muted"><span data-i18n="api.hint">Inhalt aus</span> <span class="mono">GET /admin/api/usage</span> - <span data-i18n="api.hint2">dieselbe Struktur wie</span> <span class="mono">GET /usage</span> <span data-i18n="api.hint3">des Relays.</span></p>
+  <div id="apidoc"><p class="muted" data-i18n="api.loading">Lade ...</p></div>
 </section>
 
 <section class="page" id="page-einstellungen">
-  <h2>Einstellungen <span class="muted">(zentrale Relay-Konfiguration)</span></h2>
+  <h2><span data-i18n="set.title">Einstellungen</span> <span class="muted" data-i18n="set.sub">(zentrale Relay-Konfiguration)</span></h2>
   <div class="card">
-    <h3 style="margin-top:0">Speicherbudget (Output + Dateien)</h3>
+    <h3 style="margin-top:0" data-i18n="set.lang.title">Sprache (Language)</h3>
+    <div class="row">
+      <select id="set-lang"><option value="de">Deutsch</option><option value="en">English</option></select>
+      <button class="primary" id="btn-set-lang" data-i18n="set.lang.save">Sprache speichern</button>
+    </div>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0" data-i18n="set.budget.title">Speicherbudget (Output + Dateien)</h3>
     <p class="muted" id="set-budget-hinweis">-</p>
-    <label class="field">Budget <input id="set-budget" placeholder="z.B. 384m" maxlength="16"></label>
-    <div class="row"><button class="primary" id="btn-set-budget">Budget speichern</button>
-      <span class="muted">Syntax wie AGENT_SANDBOX_RELAY_BUDGET: b, k|kb, m|mb, g|gb case-insensitiv, ohne Einheit Bytes.</span></div>
+    <label class="field"><span data-i18n="set.budget.label">Budget</span> <input id="set-budget" data-i18n-ph="set.budget.ph" placeholder="z.B. 384m" maxlength="16"></label>
+    <div class="row"><button class="primary" id="btn-set-budget" data-i18n="set.budget.save">Budget speichern</button>
+      <span class="muted" data-i18n="set.budget.syntax">Syntax wie AGENT_SANDBOX_RELAY_BUDGET: b, k|kb, m|mb, g|gb case-insensitiv, ohne Einheit Bytes.</span></div>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">Erledigte Jobs je Submitter in der Jobs-Ansicht</h3>
+    <h3 style="margin-top:0" data-i18n="set.exec.title">Erledigte Jobs je Submitter in der Jobs-Ansicht</h3>
     <p class="muted" id="set-exec-hinweis">-</p>
-    <label class="field">Anzahl (1-500) <input id="set-exec" type="number" min="1" max="500"></label>
-    <div class="row"><button class="primary" id="btn-set-exec">Anzahl speichern</button></div>
+    <label class="field"><span data-i18n="set.exec.label">Anzahl (1-500)</span> <input id="set-exec" type="number" min="1" max="500"></label>
+    <div class="row"><button class="primary" id="btn-set-exec" data-i18n="set.exec.save">Anzahl speichern</button></div>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">Weitere Grenzen (leeres Feld = unverändert)</h3>
+    <h3 style="margin-top:0" data-i18n="set.more.title">Weitere Grenzen (leeres Feld = unverändert)</h3>
     <p class="muted" id="set-more-hinweis">-</p>
-    <label class="field">cmd-Zeichenlimit (1-100000) <input id="set-cmd" type="number" min="1" max="100000"></label>
-    <label class="field">Result-Output-Deckel (ab 64k, z.B. 8m) <input id="set-outmax" maxlength="16" placeholder="z.B. 8m"></label>
-    <label class="field">Datei-Deckel roh (ab 64k, z.B. 8m) <input id="set-filemax" maxlength="16" placeholder="z.B. 8m"></label>
-    <label class="field">Job-Store-Einträge (1-5000) <input id="set-jobstore" type="number" min="1" max="5000"></label>
-    <label class="field">Datei-Store-Einträge (1-5000) <input id="set-filestore" type="number" min="1" max="5000"></label>
-    <label class="field">Audit-Rotation (64k bis 64m, z.B. 2m) <input id="set-audit" maxlength="16" placeholder="z.B. 2m"></label>
-    <label class="field">Long-Poll Sekunden (0-3600) <input id="set-poll" type="number" min="0" max="3600"></label>
-    <div class="row"><button class="primary" id="btn-set-more">Grenzen speichern</button>
-      <span class="muted">Byte-Angaben wie das Budget: b, k|kb, m|mb, g|gb, ohne Einheit Bytes.</span></div>
+    <label class="field"><span data-i18n="set.more.cmd">cmd-Zeichenlimit (1-100000)</span> <input id="set-cmd" type="number" min="1" max="100000"></label>
+    <label class="field"><span data-i18n="set.more.outmax">Result-Output-Deckel (ab 64k, z.B. 8m)</span> <input id="set-outmax" maxlength="16" data-i18n-ph="set.more.outmax.ph" placeholder="z.B. 8m"></label>
+    <label class="field"><span data-i18n="set.more.filemax">Datei-Deckel roh (ab 64k, z.B. 8m)</span> <input id="set-filemax" maxlength="16" data-i18n-ph="set.more.outmax.ph" placeholder="z.B. 8m"></label>
+    <label class="field"><span data-i18n="set.more.jobstore">Job-Store-Einträge (1-5000)</span> <input id="set-jobstore" type="number" min="1" max="5000"></label>
+    <label class="field"><span data-i18n="set.more.filestore">Datei-Store-Einträge (1-5000)</span> <input id="set-filestore" type="number" min="1" max="5000"></label>
+    <label class="field"><span data-i18n="set.more.audit">Audit-Rotation (64k bis 64m, z.B. 2m)</span> <input id="set-audit" maxlength="16" data-i18n-ph="set.more.outmax.ph" placeholder="z.B. 2m"></label>
+    <label class="field"><span data-i18n="set.more.poll">Long-Poll Sekunden (0-3600)</span> <input id="set-poll" type="number" min="0" max="3600"></label>
+    <div class="row"><button class="primary" id="btn-set-more" data-i18n="set.more.save">Grenzen speichern</button>
+      <span class="muted" data-i18n="set.more.syntax">Byte-Angaben wie das Budget: b, k|kb, m|mb, g|gb, ohne Einheit Bytes.</span></div>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">Nur per Stack-Umgebung änderbar (Compose/Portainer, Neustart nötig)</h3>
+    <h3 style="margin-top:0" data-i18n="set.fixed.title">Nur per Stack-Umgebung änderbar (Compose/Portainer, Neustart nötig)</h3>
     <table id="fixtab" class="rwd"><tbody></tbody></table>
   </div>
-  <p class="muted">Änderungen hier gelten sofort und überleben Neustarts (settings.json im Daten-Verzeichnis). Die fixen Grenzen unten hängen an der Start-Umgebung des Containers.</p>
+  <p class="muted" data-i18n="set.note">Änderungen hier gelten sofort und überleben Neustarts (settings.json im Daten-Verzeichnis). Die fixen Grenzen unten hängen an der Start-Umgebung des Containers.</p>
 </section>
 
 </main>
 
 <dialog id="dlg-token">
-  <h3>Token angelegt</h3>
+  <h3 data-i18n="dlg.token.title">Token angelegt</h3>
   <p id="dlg-token-text" class="mono" style="word-break:break-all"></p>
-  <p class="muted">Nur diesmal sichtbar - jetzt sichern.</p>
+  <p class="muted" data-i18n="dlg.token.hint">Nur diesmal sichtbar - jetzt sichern.</p>
   <div class="dlgrow">
-    <button id="dlg-token-copy">Kopieren</button>
-    <button class="primary" id="dlg-token-close">Schliessen</button>
+    <button id="dlg-token-copy" data-i18n="dlg.copy">Kopieren</button>
+    <button class="primary" id="dlg-token-close" data-i18n="dlg.close">Schliessen</button>
   </div>
 </dialog>
 
 <dialog id="dlg-rename">
-  <h3>Umbenennen</h3>
+  <h3 data-i18n="dlg.rename.title">Umbenennen</h3>
   <p class="muted" id="dlg-rename-old"></p>
   <input id="dlg-rename-name" style="width:100%" maxlength="64">
   <div class="dlgrow">
-    <button id="dlg-rename-cancel">Abbrechen</button>
-    <button class="primary" id="dlg-rename-save">Speichern</button>
+    <button id="dlg-rename-cancel" data-i18n="dlg.cancel">Abbrechen</button>
+    <button class="primary" id="dlg-rename-save" data-i18n="dlg.save">Speichern</button>
   </div>
 </dialog>
 
 <dialog id="dlg-confirm">
-  <h3 id="dlg-confirm-title">Sicher?</h3>
+  <h3 id="dlg-confirm-title" data-i18n="dlg.confirm.title">Sicher?</h3>
   <p id="dlg-confirm-text"></p>
   <div class="dlgrow">
-    <button id="dlg-confirm-no">Abbrechen</button>
-    <button class="primary" id="dlg-confirm-yes">Ja</button>
+    <button id="dlg-confirm-no" data-i18n="dlg.cancel">Abbrechen</button>
+    <button class="primary" id="dlg-confirm-yes" data-i18n="dlg.yes">Ja</button>
   </div>
 </dialog>
 
 <dialog id="dlg-worker">
-  <h3>Worker anlegen</h3>
-  <p class="muted">Name optional (leer -> automatisch benannt).</p>
-  <input id="dlg-worker-name" style="width:100%" placeholder="Name, z.B. vm1" maxlength="64">
+  <h3 data-i18n="dlg.worker.title">Worker anlegen</h3>
+  <p class="muted" data-i18n="dlg.worker.hint">Name optional (leer -> automatisch benannt).</p>
+  <input id="dlg-worker-name" style="width:100%" data-i18n-ph="dlg.worker.ph" placeholder="Name, z.B. vm1" maxlength="64">
   <div class="dlgrow">
-    <button id="dlg-worker-cancel">Abbrechen</button>
-    <button class="primary" id="dlg-worker-ok">Anlegen</button>
+    <button id="dlg-worker-cancel" data-i18n="dlg.cancel">Abbrechen</button>
+    <button class="primary" id="dlg-worker-ok" data-i18n="dlg.ok">Anlegen</button>
   </div>
 </dialog>
 
 <dialog id="dlg-submitter">
-  <h3>Submitter anlegen</h3>
-  <p class="muted">Name optional (leer -> automatisch benannt).</p>
-  <input id="dlg-submitter-name" style="width:100%" placeholder="Name, z.B. vibe" maxlength="64">
-  <p>Worker: <select id="dlg-submitter-worker"></select></p>
-  <p>Typ: <select id="dlg-submitter-type"><option value="standard">Standard (REST-API)</option><option value="mcp">MCP (Agent, POST /mcp)</option></select></p>
+  <h3 data-i18n="dlg.submitter.title">Submitter anlegen</h3>
+  <p class="muted" data-i18n="dlg.submitter.hint">Name optional (leer -> automatisch benannt).</p>
+  <input id="dlg-submitter-name" style="width:100%" data-i18n-ph="dlg.submitter.ph" placeholder="Name, z.B. vibe" maxlength="64">
+  <p><span data-i18n="dlg.submitter.worker">Worker:</span> <select id="dlg-submitter-worker"></select></p>
+  <p><span data-i18n="dlg.submitter.type">Typ:</span> <select id="dlg-submitter-type"><option value="standard" data-i18n="dlg.submitter.type.standard">Standard (REST-API)</option><option value="mcp" data-i18n="dlg.submitter.type.mcp">MCP (Agent, POST /mcp)</option></select></p>
   <div class="dlgrow">
-    <button id="dlg-submitter-cancel">Abbrechen</button>
-    <button class="primary" id="dlg-submitter-ok">Anlegen</button>
+    <button id="dlg-submitter-cancel" data-i18n="dlg.cancel">Abbrechen</button>
+    <button class="primary" id="dlg-submitter-ok" data-i18n="dlg.ok">Anlegen</button>
   </div>
 </dialog>
 
 <dialog id="dlg-file">
-  <h3 id="dlg-file-title">Datei</h3>
+  <h3 id="dlg-file-title" data-i18n="dlg.file.title">Datei</h3>
   <p class="muted" id="dlg-file-meta"></p>
   <pre id="dlg-file-content" class="mono"></pre>
   <div class="dlgrow">
-    <button class="primary" id="dlg-file-close">Schliessen</button>
+    <button class="primary" id="dlg-file-close" data-i18n="dlg.close">Schliessen</button>
   </div>
 </dialog>
 
 <dialog id="dlg-cmd">
-  <h3 id="dlg-cmd-title">Job</h3>
+  <h3 id="dlg-cmd-title" data-i18n="dlg.cmd.title">Job</h3>
   <p class="muted" id="dlg-cmd-meta"></p>
-  <h3 style="margin-top:.4rem">cmd (vollständig)</h3>
+  <h3 style="margin-top:.4rem" data-i18n="dlg.cmd.cmd">cmd (vollständig)</h3>
   <pre id="dlg-cmd-cmd" class="mono"></pre>
-  <h3>Output</h3>
+  <h3 data-i18n="dlg.cmd.out">Output</h3>
   <pre id="dlg-cmd-out" class="mono"></pre>
   <div class="dlgrow">
-    <button class="primary" id="dlg-cmd-close">Schliessen</button>
+    <button class="primary" id="dlg-cmd-close" data-i18n="dlg.close">Schliessen</button>
   </div>
 </dialog>
 
@@ -324,15 +331,54 @@ var PW = sessionStorage.getItem("relayadminpw") || "";
 var statusTimer = null;
 var apiDocLoaded = false;
 
+/* ---------- i18n (62nd round): flat JSON key->string per language in relay/lang/<lang>.json ---------- */
+var LANG = "de";
+var DICT = {};
+try{ LANG = localStorage.getItem("relayadmin-lang") || "de"; }catch(e){}
+function t(k, vars){
+  var s = (DICT && DICT[k]) || k;
+  if (vars){ for (var v in vars){ s = s.split("{" + v + "}").join(String(vars[v])); } }
+  return s;
+}
+async function loadLang(lang){
+  // no-store: Sprachdatei immer frisch (kein Strg+F5 noetig); ohne Auth, Datei enthaelt nur UI-Texte
+  try{
+    var r = await fetch("/admin/lang/" + lang + ".json", {cache: "no-store"});
+    if (r.ok){ DICT = await r.json(); LANG = lang; }
+  }catch(e){}
+  applyLang();
+}
+function applyLang(){
+  document.documentElement.lang = LANG;
+  document.title = t("app.title");
+  document.querySelectorAll("[data-i18n]").forEach(function(el){ el.textContent = t(el.getAttribute("data-i18n")); });
+  document.querySelectorAll("[data-i18n-ph]").forEach(function(el){ el.placeholder = t(el.getAttribute("data-i18n-ph")); });
+  var dh = document.getElementById("dateien-hint-text"); if (dh){ dh.textContent = t("dateien.hint.pre"); }
+  var bs = document.getElementById("status-budget-sample"); if (bs){ bs.textContent = "(" + t("status.budget.sample", {s: 5}) + ")"; }
+  var sel = document.getElementById("set-lang"); if (sel){ sel.value = LANG; }
+}
+function retranslate(){
+  // Sprachwechsel ohne Reload: statische Texte + aktive Seite neu rendern
+  applyLang();
+  var p = pageFromHash();
+  if (p === "status"){ refreshStatus(); }
+  else if (p === "tokens"){ refreshTokens(); }
+  else if (p === "jobs"){ refreshJobs(); }
+  else if (p === "dateien"){ refreshFiles(); }
+  else if (p === "audit"){ refreshAudit(); }
+  else if (p === "api"){ apiDocLoaded = false; loadApiDoc(); }
+  else if (p === "einstellungen"){ refreshSettings(); }
+}
+
 function hdr(extra){ var h = {"Authorization": "Basic " + btoa(USER + ":" + PW)}; if (extra) { for (var k in extra) { h[k] = extra[k]; } } return h; }
 async function api(path, opts){
   opts = opts || {};
   opts.headers = hdr(opts.headers);
   var r = await fetch(path, opts);
-  if (r.status === 401){ showLogin("Login fehlgeschlagen"); throw new Error("401"); }
-  if (r.status === 429){ showLogin("Gesperrt: zu viele Fehlversuche (Retry-After " + r.headers.get("Retry-After") + " s)"); throw new Error("429"); }
-  if (r.status === 503){ toast("Verwaltung deaktiviert (kein Admin-Passwort gesetzt)"); throw new Error("503"); }
-  if (!r.ok){ var t = await r.text(); toast("Fehler " + r.status + ": " + t.slice(0, 200)); throw new Error(String(r.status)); }
+  if (r.status === 401){ showLogin(t("login.fail")); throw new Error("401"); }
+  if (r.status === 429){ showLogin(t("login.locked", {s: r.headers.get("Retry-After")})); throw new Error("429"); }
+  if (r.status === 503){ toast(t("toast.adminoff")); throw new Error("503"); }
+  if (!r.ok){ var t2 = await r.text(); toast(t("toast.error", {code: r.status, text: t2.slice(0, 200)})); throw new Error(String(r.status)); }
   return r.json();
 }
 function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
@@ -371,19 +417,19 @@ var dlgCmd = document.getElementById("dlg-cmd");
 function showCmd(jid){
   // full cmd from GET /admin/api/jobs/<id> (the listing truncates at 80 characters)
   api("/admin/api/jobs/" + encodeURIComponent(jid)).then(function(d){
-    document.getElementById("dlg-cmd-title").textContent = "Job " + d.id;
+    document.getElementById("dlg-cmd-title").textContent = t("dlg.cmd.title") + " " + d.id;
     document.getElementById("dlg-cmd-meta").textContent =
-      d.status + " | Worker: " + d.worker + " | Submitter: " + d.submitter +
-      " | rc: " + (d.rc === null ? "-" : d.rc) + " | Zeit: " + fmtTs(d.ts) +
-      " | Output: " + fmtBytes(d.out_bytes) + (d.output_gekuerzt ? " (im Dialog gekürzt)" : "");
-    document.getElementById("dlg-cmd-cmd").textContent = d.cmd || "(leer)";
-    document.getElementById("dlg-cmd-out").textContent = d.output === null || d.output === undefined ? "(kein Output)" : d.output;
+      t("dlg.cmd.meta", {status: d.status, worker: d.worker, sub: d.submitter,
+        rc: (d.rc === null ? "-" : d.rc), ts: fmtTs(d.ts), out: fmtBytes(d.out_bytes),
+        trunc: d.output_gekuerzt ? " " + t("dlg.file.trunc") : ""});
+    document.getElementById("dlg-cmd-cmd").textContent = d.cmd || "(" + t("dlg.cmd.empty") + ")";
+    document.getElementById("dlg-cmd-out").textContent = d.output === null || d.output === undefined ? "(" + t("dlg.cmd.noout") + ")" : d.output;
     dlgCmd.showModal();
   });
 }
 
 function showToken(tok, name){
-  document.getElementById("dlg-token-text").textContent = "Token für '" + name + "':\n" + tok;
+  document.getElementById("dlg-token-text").textContent = t("dlg.token.text", {name: name}) + "\n" + tok;
   dlgToken.showModal();
 }
 function showConfirm(title, text){
@@ -402,7 +448,7 @@ function showConfirm(title, text){
 }
 function showRename(oldName){
   return new Promise(function(res){
-    document.getElementById("dlg-rename-old").textContent = "Alter Name: " + oldName;
+    document.getElementById("dlg-rename-old").textContent = t("dlg.rename.old", {name: oldName});
     var inp = document.getElementById("dlg-rename-name");
     inp.value = oldName;
     var save = document.getElementById("dlg-rename-save");
@@ -490,7 +536,7 @@ async function tryLogin(user, pw, fromSession){
     var d = await api("/admin/api/state");
     sessionStorage.setItem("relayadminuser", USER);
     sessionStorage.setItem("relayadminpw", PW);
-    document.getElementById("mode").textContent = "angemeldet als " + USER + " · v" + (d.version || "?");
+    document.getElementById("mode").textContent = t("mode.user", {user: USER, version: (d.version || "?")});
     showPage(pageFromHash());
     return true;
   } catch (e){
@@ -514,15 +560,15 @@ function logout(){
 async function refreshStatus(){
   var d;
   try { d = await api("/admin/api/state"); } catch (e){ return; }
-  document.getElementById("mode").textContent = "angemeldet als " + USER + " · v" + (d.version || "?");
+  document.getElementById("mode").textContent = t("mode.user", {user: USER, version: (d.version || "?")});
   document.getElementById("st-workers").textContent = d.workers;
   document.getElementById("st-submitters").textContent = d.submitters;
   document.getElementById("st-jobs").textContent = d.jobs;
   document.getElementById("st-files").textContent = d.files;
   var pct = d.budget ? Math.min(100, Math.round(d.data_bytes * 100 / d.budget)) : 0;
-  document.getElementById("st-budget").textContent = fmtBytes(d.data_bytes) + " von " + fmtBytes(d.budget) + " belegt (" + pct + " %)";
+  document.getElementById("st-budget").textContent = t("status.budget.used", {used: fmtBytes(d.data_bytes), budget: fmtBytes(d.budget), pct: pct});
   document.getElementById("st-exec").textContent = d.exec_jobs_je_submitter;
-  document.getElementById("status-ts").textContent = "Stand " + new Date().toLocaleString(undefined, {dateStyle: "medium", timeStyle: "medium"}) + " (lokal)";
+  document.getElementById("status-ts").textContent = t("status.ts", {ts: new Date().toLocaleString(undefined, {dateStyle: "medium", timeStyle: "medium"})});
   drawBudgetGraph();   // 51st round: Verlauf letzte 2 h (holt /admin/api/metrics selbst)
   refreshWorkers();    // 51st round: verbundene Worker (holt /admin/api/workers selbst)
 }
@@ -550,8 +596,8 @@ async function drawBudgetGraph(){
   // Budget-Linie (100 %)
   ctx.strokeStyle = "#e74c3c"; ctx.setLineDash([6, 4]); ctx.beginPath();
   ctx.moveTo(0, 4); ctx.lineTo(W, 4); ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle = "#e74c3c"; ctx.fillText("Budget " + fmtBytes(budget), 6, 16);
-  if (!samples.length){ ctx.fillStyle = "#888"; ctx.fillText("noch keine Samples", 60, 34); return; }
+  ctx.fillStyle = "#e74c3c"; ctx.fillText(t("status.budget.line", {budget: fmtBytes(budget)}), 6, 16);
+  if (!samples.length){ ctx.fillStyle = "#888"; ctx.fillText(t("status.budget.empty"), 60, 34); return; }
   window.__budgetSamples = samples; window.__budgetBudget = budget;
   bindBudgetHover();
   ctx.strokeStyle = "#4aa3ff"; ctx.lineWidth = 2; ctx.beginPath();
@@ -566,7 +612,9 @@ async function drawBudgetGraph(){
   var sum = 0; samples.forEach(function(sp){ sum += Number(sp.bytes) || 0; });
   var avgEl = document.getElementById("st-budget-avg");
   if (avgEl && samples.length){
-    avgEl.textContent = "Ø letzte 2 h (" + samples.length + " Samples, alle " + (d.interval_s || 5) + " s): " + fmtBytes(sum / samples.length) + " von " + fmtBytes(budget) + " (" + Math.round(sum / samples.length * 100 / budget) + " %)";
+    avgEl.textContent = t("status.budget.avg", {n: samples.length, s: (d.interval_s || 5),
+      used: fmtBytes(sum / samples.length), budget: fmtBytes(budget),
+      pct: Math.round(sum / samples.length * 100 / budget)});
   }
 }
 
@@ -586,7 +634,7 @@ function bindBudgetHover(){
     tip.style.display = "block";
     tip.style.left = (ev.clientX + 12) + "px";
     tip.style.top = (ev.clientY + 12) + "px";
-    tip.textContent = "Zeit: " + new Date(sp.ts * 1000).toLocaleTimeString() + " | " + fmtBytes(sp.bytes) + " belegt (" + pct + " % vom Budget)";
+    tip.textContent = t("status.budget.tip", {ts: new Date(sp.ts * 1000).toLocaleTimeString(), bytes: fmtBytes(sp.bytes), pct: pct});
   };
   cv.onmouseleave = function(){ tip.style.display = "none"; };
 }
@@ -601,10 +649,10 @@ async function refreshWorkers(){
   (d.workers || []).forEach(function(w){
     var tr = document.createElement("tr");
     var age = w.last_seen_age_s;
-    tr.innerHTML = "<td data-label='Name'>" + esc(w.name) + "</td><td data-label='ID' class='mono'>" + esc(w.id) + "</td>" +
-      "<td data-label='letzter Kontakt' class='muted'>" + (age === null || age === undefined ? "nie" : "vor " + Math.round(age) + " s") + "</td>" +
-      "<td data-label='Long-Polls'>" + esc(w.poll_active) + "</td>" +
-      "<td data-label='Online'><span style='display:inline-block;width:.9em;height:.9em;border-radius:50%;background:" + (w.online ? "#2ecc71" : "#e74c3c") + "'></span> " + (w.online ? "online" : "offline") + "</td>";
+    tr.innerHTML = "<td data-label='" + t("th.name") + "'>" + esc(w.name) + "</td><td data-label='" + t("th.id") + "' class='mono'>" + esc(w.id) + "</td>" +
+      "<td data-label='" + t("th.lastseen") + "' class='muted'>" + (age === null || age === undefined ? t("never") : t("ago.s", {s: Math.round(age)})) + "</td>" +
+      "<td data-label='" + t("th.polls") + "'>" + esc(w.poll_active) + "</td>" +
+      "<td data-label='" + t("th.online") + "'><span style='display:inline-block;width:.9em;height:.9em;border-radius:50%;background:" + (w.online ? "#2ecc71" : "#e74c3c") + "'></span> " + (w.online ? t("online") : t("offline")) + "</td>";
     tb.appendChild(tr);
   });
 }
@@ -613,26 +661,26 @@ async function refreshWorkers(){
 async function refreshTokens(){
   var d;
   try { d = await api("/admin/api/tokens"); } catch (e){ return; }
-  document.getElementById("mode").textContent = "Admin-Modus: " + d.admin_mode + " | " + d.workers.length + " Worker, " + d.submitters.length + " Submitter";
+  document.getElementById("mode").textContent = t("mode.admin", {mode: d.admin_mode, w: d.workers.length, s: d.submitters.length});
   var wt = document.querySelector("#wtab tbody"); wt.innerHTML = "";
   d.workers.forEach(function(w){
     wt.insertAdjacentHTML("beforeend",
-      "<tr><td data-label='Name'>" + esc(w.name) + (w.legacy ? " <span class='badge queued'>legacy</span>" : "") +
-      "</td><td data-label='ID' class='mono'>" + esc(w.id) + "</td><td data-label='angelegt' class='muted'>" + esc(fmtIso(w.created)) + "</td>" +
-      "<td data-label='Aktionen'><span class='btnrow'><button data-id='" + esc(w.id) + "' data-name='" + esc(w.name) + "' class='renw'>umbenennen</button> " +
-      "<button data-id='" + esc(w.id) + "' data-name='" + esc(w.name) + "' class='delw danger'>löschen</button></span></td></tr>");
+      "<tr><td data-label='" + t("th.name") + "'>" + esc(w.name) + (w.legacy ? " <span class='badge queued'>legacy</span>" : "") +
+      "</td><td data-label='" + t("th.id") + "' class='mono'>" + esc(w.id) + "</td><td data-label='" + t("th.created") + "' class='muted'>" + esc(fmtIso(w.created)) + "</td>" +
+      "<td data-label='" + t("th.actions") + "'><span class='btnrow'><button data-id='" + esc(w.id) + "' data-name='" + esc(w.name) + "' class='renw'>" + t("act.rename") + "</button> " +
+      "<button data-id='" + esc(w.id) + "' data-name='" + esc(w.name) + "' class='delw danger'>" + t("act.delete") + "</button></span></td></tr>");
   });
   var st = document.querySelector("#stab tbody"); st.innerHTML = "";
   d.submitters.forEach(function(s){
     var opts = d.workers.map(function(w){ return "<option value='" + esc(w.id) + "'" + (w.id === s.worker_id ? " selected" : "") + ">" + esc(w.name) + "</option>"; }).join("");
     st.insertAdjacentHTML("beforeend",
-      "<tr><td data-label='Name'>" + esc(s.name) + (s.legacy ? " <span class='badge queued'>legacy</span>" : "") +
+      "<tr><td data-label='" + t("th.name") + "'>" + esc(s.name) + (s.legacy ? " <span class='badge queued'>legacy</span>" : "") +
       (s.type === "mcp" ? " <span class='badge running'>MCP</span>" : "") +
-      "</td><td data-label='ID' class='mono'>" + esc(s.id) + "</td><td data-label='Worker'><select id='as-" + esc(s.id) + "'>" + opts + "</select></td>" +
-      "<td data-label='angelegt' class='muted'>" + esc(fmtIso(s.created)) + "</td>" +
-      "<td data-label='Aktionen'><span class='btnrow'><button data-id='" + esc(s.id) + "' data-name='" + esc(s.name) + "' class='rens'>umbenennen</button> " +
-      "<button data-id='" + esc(s.id) + "' class='ass'>speichern</button> " +
-      "<button data-id='" + esc(s.id) + "' data-name='" + esc(s.name) + "' class='dels danger'>löschen</button></span></td></tr>");
+      "</td><td data-label='" + t("th.id") + "' class='mono'>" + esc(s.id) + "</td><td data-label='" + t("th.worker") + "'><select id='as-" + esc(s.id) + "'>" + opts + "</select></td>" +
+      "<td data-label='" + t("th.created") + "' class='muted'>" + esc(fmtIso(s.created)) + "</td>" +
+      "<td data-label='" + t("th.actions") + "'><span class='btnrow'><button data-id='" + esc(s.id) + "' data-name='" + esc(s.name) + "' class='rens'>" + t("act.rename") + "</button> " +
+      "<button data-id='" + esc(s.id) + "' class='ass'>" + t("act.save") + "</button> " +
+      "<button data-id='" + esc(s.id) + "' data-name='" + esc(s.name) + "' class='dels danger'>" + t("act.delete") + "</button></span></td></tr>");
   });
   document.querySelectorAll(".delw").forEach(function(b){ b.addEventListener("click", function(){ del(b.dataset.id, "worker", b.dataset.name); }); });
   document.querySelectorAll(".dels").forEach(function(b){ b.addEventListener("click", function(){ del(b.dataset.id, "submitter", b.dataset.name); }); });
@@ -664,11 +712,11 @@ async function rename(tid, alt){
 async function assign(tid){
   var v = document.getElementById("as-" + tid).value;
   await api("/admin/api/tokens/" + tid + "/assign", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({worker_id: v}) });
-  toast("Submitter umgezogen");
+  toast(t("toast.submoved"));
   refreshTokens();
 }
 async function del(tid, role, name){
-  var ok = await showConfirm(role + " löschen", "Token '" + name + "' löschen? Der Zugang endet sofort.");
+  var ok = await showConfirm(t("confirm.del.token", {role: role}), t("confirm.del.token.text", {name: name}));
   if (!ok){ return; }
   await api("/admin/api/tokens/" + tid, { method: "DELETE" });
   refreshTokens();
@@ -688,7 +736,7 @@ async function refreshJobs(){
   var activeId = (tabs.dataset.active && d.submitters.some(function(x){ return x.id === tabs.dataset.active; })) ? tabs.dataset.active : (d.submitters[0] && d.submitters[0].id);
   d.submitters.forEach(function(s){
     var tb = document.createElement("button");
-    tb.textContent = s.name + " (" + s.offen.length + " offen)";
+    tb.textContent = s.name + " (" + t("jobs.tab.open", {n: s.offen.length}) + ")";
     tb.dataset.sub = s.id;
     if (s.id === activeId){ tb.classList.add("primary"); }
     tb.addEventListener("click", function(){
@@ -703,10 +751,10 @@ async function refreshJobs(){
     card.dataset.sub = s.id;
     card.style.display = (s.id === activeId) ? "" : "none";
     var html = "<div class='card'><h3 style='margin-top:0'>" + esc(s.name) + " <span class='muted'>(" + esc(s.id) + ")</span></h3>" +
-      "<label class='field'>Befehl (cmd) <textarea class='newjob-cmd' rows='2' style='width:100%' placeholder='z.B. echo hallo'></textarea></label>" +
-      "<div class='row'><button class='primary btn-newjob-tab' data-sub='" + esc(s.id) + "'>Job anlegen</button></div></div>";
-    html += "<div class='card'><h3>Offen (" + s.offen.length + ")</h3>" + jobTable(s.offen) + "</div>";
-    html += "<div class='card'><h3>Erledigt (neueste zuerst, Deckel " + esc(d.deckel || "") + ")</h3>" + jobTable(s.erledigt) + "</div>";
+      "<label class='field'>" + t("jobs.cmd") + " <textarea class='newjob-cmd' rows='2' style='width:100%' placeholder='" + t("jobs.cmd.ph") + "'></textarea></label>" +
+      "<div class='row'><button class='primary btn-newjob-tab' data-sub='" + esc(s.id) + "'>" + t("jobs.new") + "</button></div></div>";
+    html += "<div class='card'><h3>" + t("jobs.open", {n: s.offen.length}) + "</h3>" + jobTable(s.offen) + "</div>";
+    html += "<div class='card'><h3>" + t("jobs.done", {cap: esc(d.deckel || "")}) + "</h3>" + jobTable(s.erledigt) + "</div>";
     card.innerHTML = html;
     box.appendChild(card);
   });
@@ -714,7 +762,7 @@ async function refreshJobs(){
     b.addEventListener("click", async function(){
       var card = b.closest(".jobtab");
       var cmd = card.querySelector(".newjob-cmd").value;
-      if (!cmd.trim()){ toast("cmd leer", 5000, "err"); return; }
+      if (!cmd.trim()){ toast(t("jobs.cmd.empty"), 5000, "err"); return; }
       await api("/admin/api/jobs", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({cmd: cmd, submitter_id: b.dataset.sub}) });
       card.querySelector(".newjob-cmd").value = "";
       refreshJobs();
@@ -725,11 +773,11 @@ async function refreshJobs(){
 
 function jobTable(jobs){
   // 51st round: Spalten Start/Ende/Dauer + Abbrechen-Button bei queued/paused/running
-  var html = "<table class='rwd'><thead><tr><th>Status</th><th>ID</th><th>Worker</th><th>rc</th><th>out</th><th>eingereiht</th><th>Start</th><th>Ende</th><th>Dauer</th><th>cmd</th><th>Aktionen</th></tr></thead><tbody>";
+  var html = "<table class='rwd'><thead><tr><th>" + t("th.status") + "</th><th>" + t("th.id") + "</th><th>" + t("th.worker") + "</th><th>" + t("th.rc") + "</th><th>" + t("th.out") + "</th><th>" + t("th.queued") + "</th><th>" + t("th.start") + "</th><th>" + t("th.end") + "</th><th>" + t("th.dur") + "</th><th>" + t("th.cmd") + "</th><th>" + t("th.actions") + "</th></tr></thead><tbody>";
   jobs.forEach(function(j){
-    html += "<tr><td data-label='Status'><span class='badge " + esc(j.status) + "'>" + esc(j.status) + "</span></td><td data-label='ID' class='mono'>" + esc(j.id) + "</td><td data-label='Worker'>" + esc(j.worker) + "</td><td data-label='rc'>" + (j.rc === null || j.rc === undefined ? "-" : esc(j.rc)) + "</td><td data-label='out'>" + fmtBytes(j.out_bytes) + "</td>" +
-      "<td data-label='eingereiht' class='muted'>" + esc(fmtTs(j.ts)) + "</td><td data-label='Start' class='muted'>" + esc(fmtTs(j.start_ts)) + "</td><td data-label='Ende' class='muted'>" + esc(fmtTs(j.end_ts)) + "</td><td data-label='Dauer' class='muted'>" + esc(fmtDur(j.duration_s)) + "</td>" +
-      "<td data-label='cmd' class='mono cmdcell'><span class='cmdtext'>" + esc(j.cmd) + "</span></td><td data-label='Aktionen'><span class='btnrow'><button class='cmddet'>vollständig</button></span><span class='jobbtns' data-id='" + esc(j.id) + "' data-status='" + esc(j.status) + "'></span></td></tr>";
+    html += "<tr><td data-label='" + t("th.status") + "'><span class='badge " + esc(j.status) + "'>" + esc(j.status) + "</span></td><td data-label='" + t("th.id") + "' class='mono'>" + esc(j.id) + "</td><td data-label='" + t("th.worker") + "'>" + esc(j.worker) + "</td><td data-label='" + t("th.rc") + "'>" + (j.rc === null || j.rc === undefined ? "-" : esc(j.rc)) + "</td><td data-label='" + t("th.out") + "'>" + fmtBytes(j.out_bytes) + "</td>" +
+      "<td data-label='" + t("th.queued") + "' class='muted'>" + esc(fmtTs(j.ts)) + "</td><td data-label='" + t("th.start") + "' class='muted'>" + esc(fmtTs(j.start_ts)) + "</td><td data-label='" + t("th.end") + "' class='muted'>" + esc(fmtTs(j.end_ts)) + "</td><td data-label='" + t("th.dur") + "' class='muted'>" + esc(fmtDur(j.duration_s)) + "</td>" +
+      "<td data-label='" + t("th.cmd") + "' class='mono cmdcell'><span class='cmdtext'>" + esc(j.cmd) + "</span></td><td data-label='" + t("th.actions") + "'><span class='btnrow'><button class='cmddet'>" + t("act.full") + "</button></span><span class='jobbtns' data-id='" + esc(j.id) + "' data-status='" + esc(j.status) + "'></span></td></tr>";
   });
   return html + "</tbody></table>";
 }
@@ -738,19 +786,19 @@ function bindJobRows(box){
   box.querySelectorAll(".jobbtns").forEach(function(td){
     var jid = td.dataset.id, st = td.dataset.status;
     var btns = "";
-    if (st === "queued" || st === "paused" || st === "running"){ btns += "<button class='cancel danger'>abbrechen</button> "; }
-    if (st === "queued"){ btns += "<button class='pau'>anhalten</button> "; }
-    if (st === "paused"){ btns += "<button class='res'>fortsetzen</button> "; }
-    btns += "<button class='del danger'>löschen</button>";
+    if (st === "queued" || st === "paused" || st === "running"){ btns += "<button class='cancel danger'>" + t("act.cancel") + "</button> "; }
+    if (st === "queued"){ btns += "<button class='pau'>" + t("act.pause") + "</button> "; }
+    if (st === "paused"){ btns += "<button class='res'>" + t("act.resume") + "</button> "; }
+    btns += "<button class='del danger'>" + t("act.delete") + "</button>";
     td.innerHTML = btns;
     var b;
     if ((b = td.querySelector(".cancel"))){ b.addEventListener("click", async function(){
-      var ok = await showConfirm("Job abbrechen", "Job " + jid + " abbrechen? Der Prozess wird auf dem Worker beendet (ohne auf Abschluss zu warten).");
+      var ok = await showConfirm(t("confirm.cancel.job"), t("confirm.cancel.job.text", {id: jid}));
       if (ok){ await api("/admin/api/jobs/" + jid + "/cancel", {method: "POST"}); refreshJobs(); }
     }); }
     if ((b = td.querySelector(".pau"))){ b.addEventListener("click", function(){ api("/admin/api/jobs/" + jid + "/pause", {method: "POST"}).then(refreshJobs); }); }
     if ((b = td.querySelector(".res"))){ b.addEventListener("click", function(){ api("/admin/api/jobs/" + jid + "/resume", {method: "POST"}).then(refreshJobs); }); }
-    if ((b = td.querySelector(".del"))){ b.addEventListener("click", async function(){ var ok = await showConfirm("Job löschen", "Job " + jid + " löschen?"); if (ok){ api("/admin/api/jobs/" + jid, {method: "DELETE"}).then(refreshJobs); } }); }
+    if ((b = td.querySelector(".del"))){ b.addEventListener("click", async function(){ var ok = await showConfirm(t("confirm.del.job"), t("confirm.del.job.text", {id: jid})); if (ok){ api("/admin/api/jobs/" + jid, {method: "DELETE"}).then(refreshJobs); } }); }
   });
   box.querySelectorAll(".cmddet").forEach(function(b){
     b.addEventListener("click", function(){
@@ -769,7 +817,7 @@ async function refreshAudit(){
   var at = document.querySelector("#atab tbody"); at.innerHTML = "";
   d.events.forEach(function(e){
     var rest = JSON.parse(JSON.stringify(e)); delete rest.ts; delete rest.event;
-    at.insertAdjacentHTML("beforeend", "<tr><td data-label='Zeit' class='muted'>" + esc(fmtIso(e.ts)) + "</td><td data-label='Ereignis'><span class='badge queued'>" + esc(e.event) + "</span></td><td data-label='Details' class='mono'>" + esc(JSON.stringify(rest)) + "</td></tr>");
+    at.insertAdjacentHTML("beforeend", "<tr><td data-label='" + t("th.time") + "' class='muted'>" + esc(fmtIso(e.ts)) + "</td><td data-label='" + t("th.event") + "'><span class='badge queued'>" + esc(e.event) + "</span></td><td data-label='" + t("th.details") + "' class='mono'>" + esc(JSON.stringify(rest)) + "</td></tr>");
   });
 }
 
@@ -779,11 +827,11 @@ async function refreshSettings(){
   try { d = await api("/admin/api/settings"); } catch (e){ return; }
   document.getElementById("set-budget").value = d.budget_roh;
   document.getElementById("set-budget-hinweis").textContent =
-    "aktuell: " + fmtBytes(d.budget) + " belegt: " + fmtBytes(d.data_bytes) +
-    " - Maximum: " + (d.budget_max === null ? "keine Container-Grenze erkannt" : fmtBytes(d.budget_max) + " (Container-Grenze " + fmtBytes(d.mem_limit) + " minus " + fmtBytes(d.budget_headroom) + " Headroom)") +
-    " - Quelle: " + d.budget_quelle + (d.budget_quelle === "env" ? " (AGENT_SANDBOX_RELAY_BUDGET im Stack)" : "");
+    t("set.budget.cur", {used: fmtBytes(d.budget), usedb: fmtBytes(d.data_bytes),
+      max: d.budget_max === null ? t("set.budget.nomax") : fmtBytes(d.budget_max) + " (" + t("set.budget.container", {mem: fmtBytes(d.mem_limit), head: fmtBytes(d.budget_headroom)}) + ")",
+      src: d.budget_quelle, envnote: d.budget_quelle === "env" ? t("set.budget.envnote") : ""});
   document.getElementById("set-exec").value = d.exec_jobs_shown;
-  document.getElementById("set-exec-hinweis").textContent = "Quelle: " + d.exec_quelle;
+  document.getElementById("set-exec-hinweis").textContent = t("set.exec.src", {src: d.exec_quelle});
   document.getElementById("set-cmd").value = d.cmd_zeichen;
   document.getElementById("set-outmax").value = d.result_output_bytes_roh;
   document.getElementById("set-filemax").value = d.datei_bytes_roh_roh;
@@ -792,29 +840,29 @@ async function refreshSettings(){
   document.getElementById("set-audit").value = d.audit_rotation_bytes_roh;
   document.getElementById("set-poll").value = d.long_poll_s;
   document.getElementById("set-more-hinweis").textContent =
-    "Quellen - cmd: " + d.cmd_zeichen_quelle + ", Result: " + d.result_output_bytes_quelle + ", Datei-Deckel: " + d.datei_bytes_roh_quelle +
-    ", Job-Store: " + d.job_store_eintraege_quelle + ", Datei-Store: " + d.datei_store_eintraege_quelle +
-    ", Audit: " + d.audit_rotation_bytes_quelle + ", Long-Poll: " + d.long_poll_quelle;
+    t("set.more.src", {cmd: d.cmd_zeichen_quelle, res: d.result_output_bytes_quelle, file: d.datei_bytes_roh_quelle,
+      jobs: d.job_store_eintraege_quelle, files: d.datei_store_eintraege_quelle,
+      audit: d.audit_rotation_bytes_quelle, poll: d.long_poll_quelle});
   var ft = document.querySelector("#fixtab tbody"); ft.innerHTML = "";
   Object.entries(d.fixe).forEach(function(kv){
-    ft.insertAdjacentHTML("beforeend", "<tr><td data-label='" + esc(kv[0]) + "'>" + esc(kv[0]) + "</td><td data-label='Wert' class='mono'>" + esc(String(kv[1])) + "</td></tr>");
+    ft.insertAdjacentHTML("beforeend", "<tr><td data-label='" + esc(kv[0]) + "'>" + esc(kv[0]) + "</td><td data-label='" + t("th.value") + "' class='mono'>" + esc(String(kv[1])) + "</td></tr>");
   });
 }
 async function saveBudget(){
   var raw = document.getElementById("set-budget").value.trim();
-  var ok = await showConfirm("Budget ändern", "Neues Speicherbudget '" + raw + "' setzen? Gilt sofort und überlebt Neustarts.");
+  var ok = await showConfirm(t("confirm.budget"), t("confirm.budget.text", {raw: raw}));
   if (!ok){ return; }
   await api("/admin/api/settings", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({budget: raw}) });
-  toast("Budget gesetzt");
+  toast(t("toast.budgetset"));
   refreshSettings();
   refreshStatus();
 }
 async function saveExec(){
   var n = parseInt(document.getElementById("set-exec").value, 10);
-  var ok = await showConfirm("Anzeige ändern", "Erledigte Jobs je Submitter auf " + n + " setzen?");
+  var ok = await showConfirm(t("confirm.exec"), t("confirm.exec.text", {n: n}));
   if (!ok){ return; }
   await api("/admin/api/settings", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({exec_jobs_shown: n}) });
-  toast("Anzeige-Limit gesetzt");
+  toast(t("toast.execset"));
   refreshSettings();
 }
 async function saveMore(){
@@ -829,11 +877,11 @@ async function saveMore(){
   if (f("set-audit") !== ""){ b.audit_rotation_bytes = f("set-audit"); }
   if (f("set-poll") !== ""){ var v = num("set-poll"); if (v !== null){ b.long_poll_s = v; } }
   var keys = Object.keys(b);
-  if (!keys.length){ toast("keine Grenze geändert"); return; }
-  var ok = await showConfirm("Grenzen ändern", keys.join(", ") + " setzen? Gilt sofort und überlebt Neustarts.");
+  if (!keys.length){ toast(t("set.more.none")); return; }
+  var ok = await showConfirm(t("confirm.more"), t("confirm.more.text", {keys: keys.join(", ")}));
   if (!ok){ return; }
   await api("/admin/api/settings", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b) });
-  toast("Grenzen gesetzt");
+  toast(t("toast.moreset"));
   refreshSettings();
   refreshStatus();
 }
@@ -900,6 +948,14 @@ document.getElementById("btn-adds").addEventListener("click", addSubmitter);
 document.getElementById("btn-jobs-refresh").addEventListener("click", refreshJobs);
 document.getElementById("btn-audit-refresh").addEventListener("click", refreshAudit);
 document.getElementById("audit-limit").addEventListener("change", refreshAudit);
+document.getElementById("btn-set-lang").addEventListener("click", async function(){
+  // Sprachwahl: sofort wirksam ohne Reload (localStorage + frische Sprachdatei + Neu-Rendern der aktiven Seite)
+  var lang = document.getElementById("set-lang").value;
+  try{ localStorage.setItem("relayadmin-lang", lang); }catch(e){}
+  await loadLang(lang);
+  retranslate();
+  toast(t("set.lang.saved"));
+});
 document.getElementById("btn-set-budget").addEventListener("click", saveBudget);
 document.getElementById("btn-set-exec").addEventListener("click", saveExec);
 document.getElementById("btn-set-more").addEventListener("click", saveMore);
@@ -908,8 +964,8 @@ document.getElementById("dlg-token-close").addEventListener("click", function(){
 document.getElementById("dlg-token-copy").addEventListener("click", function(){
   var t = document.getElementById("dlg-token-text").textContent;
   if (navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(t.split("\n").pop()).then(function(){ toast("kopiert"); }, function(){ toast("Kopieren nicht möglich - manuell markieren"); });
-  } else { toast("Kopieren nicht möglich - manuell markieren"); }
+    navigator.clipboard.writeText(t.split("\n").pop()).then(function(){ toast(window.t("toast.copied")); }, function(){ toast(window.t("toast.copyfail")); });
+  } else { toast(window.t("toast.copyfail")); }
 });
 function fillSubmitterSelects(subs){
   ["newjob-sub", "newfile-sub"].forEach(function(id){
@@ -937,7 +993,7 @@ async function refreshFiles(){
   var activeId = (tabs.dataset.active && d.submitters.some(function(x){ return x.id === tabs.dataset.active; })) ? tabs.dataset.active : (d.submitters[0] && d.submitters[0].id);
   d.submitters.forEach(function(g){
     var tb = document.createElement("button");
-    tb.textContent = g.name + " (" + (g.queued || []).length + " queued)";
+    tb.textContent = g.name + " (" + t("files.tab.queued", {n: (g.queued || []).length}) + ")";
     tb.dataset.sub = g.id;
     if (g.id === activeId){ tb.classList.add("primary"); }
     tb.addEventListener("click", function(){
@@ -951,14 +1007,14 @@ async function refreshFiles(){
     card.className = "filetab";
     card.dataset.sub = g.id;
     card.style.display = (g.id === activeId) ? "" : "none";
-    var html = "<div class='card'><h3 style='margin-top:0'>" + esc(g.name) + " <span class='muted'>(" + esc(g.id) + ")</span> - manuelle Datei anlegen</h3>" +
-      "<label class='field'>Name (optional) <input class='newfile-name' maxlength='128' placeholder='z.B. config.txt'></label>" +
-      "<label class='field'>Inhalt (Base64) <textarea class='newfile-content' rows='3' style='width:100%' placeholder='base64-kodierter Inhalt'></textarea></label>" +
-      "<div class='row'><button class='primary btn-newfile-tab' data-sub='" + esc(g.id) + "'>Datei anlegen</button></div></div>";
+    var html = "<div class='card'><h3 style='margin-top:0'>" + esc(g.name) + " <span class='muted'>(" + esc(g.id) + ")</span> - " + t("files.manual") + "</h3>" +
+      "<label class='field'>" + t("files.name") + " <input class='newfile-name' maxlength='128' placeholder='" + t("files.name.ph") + "'></label>" +
+      "<label class='field'>" + t("files.content") + " <textarea class='newfile-content' rows='3' style='width:100%' placeholder='" + t("files.content.ph") + "'></textarea></label>" +
+      "<div class='row'><button class='primary btn-newfile-tab' data-sub='" + esc(g.id) + "'>" + t("files.new") + "</button></div></div>";
     var queued = g.queued || [];
     var done = g.uebertragen || [];
-    html += "<div class='card'><h3>Queued (" + queued.length + ")</h3>" + fileTable(queued, false) + "</div>";
-    html += "<div class='card'><h3>&Uuml;bertragen (" + done.length + ", Deckel " + esc(d.deckel_uebertragen) + ")</h3>" + fileTable(done, true) + "</div>";
+    html += "<div class='card'><h3>" + t("files.queued", {n: queued.length}) + "</h3>" + fileTable(queued, false) + "</div>";
+    html += "<div class='card'><h3>" + t("files.done", {n: done.length, cap: esc(d.deckel_uebertragen)}) + "</h3>" + fileTable(done, true) + "</div>";
     card.innerHTML = html;
     box.appendChild(card);
   });
@@ -967,8 +1023,8 @@ async function refreshFiles(){
       var card = b.closest(".filetab");
       var content = card.querySelector(".newfile-content").value;
       var name = card.querySelector(".newfile-name").value;
-      if (!content.trim()){ toast("Inhalt leer", 5000, "err"); return; }
-      var ok = await showConfirm("Datei anlegen", "Datei für Submitter " + b.dataset.sub + " anlegen?");
+      if (!content.trim()){ toast(t("files.empty"), 5000, "err"); return; }
+      var ok = await showConfirm(t("confirm.new.file"), t("confirm.new.file.text", {id: b.dataset.sub}));
       if (!ok){ return; }
       await api("/admin/api/files", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({submitter_id: b.dataset.sub, name: name, content_b64: content}) });
       card.querySelector(".newfile-content").value = "";
@@ -981,28 +1037,28 @@ async function refreshFiles(){
   });
   box.querySelectorAll(".filedel").forEach(function(b){
     b.addEventListener("click", async function(){
-      var ok = await showConfirm("Datei löschen", "Datei " + b.dataset.id + " löschen?");
+      var ok = await showConfirm(t("confirm.del.file"), t("confirm.del.file.text", {id: b.dataset.id}));
       if (ok){ await api("/admin/api/files/" + b.dataset.id, {method: "DELETE"}); refreshFiles(); }
     });
   });
 }
 
 function fileTable(files, isDone){
-  if (!files.length){ return "<p class='muted'>keine</p>"; }
-  var html = "<table class='rwd'><thead><tr><th>Zeit (lokal)</th><th>ID</th><th>Größe</th><th>Status</th><th>Pfad/Name</th><th></th></tr></thead><tbody>";
+  if (!files.length){ return "<p class='muted'>" + t("files.none") + "</p>"; }
+  var html = "<table class='rwd'><thead><tr><th>" + t("th.time") + "</th><th>" + t("th.id") + "</th><th>" + t("th.size") + "</th><th>" + t("th.state") + "</th><th>" + t("th.path") + "</th><th></th></tr></thead><tbody>";
   files.forEach(function(f){
-    html += "<tr><td>" + fmtTs(f.ts) + "</td><td class='mono'>" + esc(f.id) + "</td><td>" + fmtBytes(f.size) + "</td><td>" + (isDone ? "&uuml;bertragen" : "queued") + "</td><td class='muted'>" + esc(f.path || f.name || "-") + "</td>" +
-      "<td><span class='btnrow'>" + (isDone ? "" : "<button class='fileview' data-id='" + esc(f.id) + "'>Ansehen</button> ") + "<button class='filedel danger' data-id='" + esc(f.id) + "'>löschen</button></span></td></tr>";
+    html += "<tr><td>" + fmtTs(f.ts) + "</td><td class='mono'>" + esc(f.id) + "</td><td>" + fmtBytes(f.size) + "</td><td>" + (isDone ? t("state.done") : t("state.queued")) + "</td><td class='muted'>" + esc(f.path || f.name || "-") + "</td>" +
+      "<td><span class='btnrow'>" + (isDone ? "" : "<button class='fileview' data-id='" + esc(f.id) + "'>" + t("act.view") + "</button> ") + "<button class='filedel danger' data-id='" + esc(f.id) + "'>" + t("act.delete") + "</button></span></td></tr>";
   });
   return html + "</tbody></table>";
 }
 function showFile(fid){
   api("/admin/api/files/" + encodeURIComponent(fid)).then(function(d){
-    document.getElementById("dlg-file-title").textContent = "Datei " + d.id;
-    document.getElementById("dlg-file-meta").textContent = d.size + " B, Submitter: " + (d.submitter || "?") + (d.content_gekuerzt ? " (gekuerzt)" : "");
+    document.getElementById("dlg-file-title").textContent = t("dlg.file.title") + " " + d.id;
+    document.getElementById("dlg-file-meta").textContent = t("dlg.file.meta", {size: d.size, sub: (d.submitter || "?"), trunc: d.content_gekuerzt ? " " + t("dlg.file.trunc") : ""});
     document.getElementById("dlg-file-content").textContent = d.content;
     document.getElementById("dlg-file").showModal();
-  }).catch(function(e){ toast("Datei nicht ladbar: " + e.message); });
+  }).catch(function(e){ toast(t("toast.filenotload", {msg: e.message})); });
 }
 document.getElementById("dlg-file-close").addEventListener("click", function(){ document.getElementById("dlg-file").close(); });
 document.getElementById("btn-files-refresh").addEventListener("click", refreshFiles);
@@ -1010,25 +1066,27 @@ function fmtDur(s){
   if (s === null || s === undefined){ return "-"; }
   s = Number(s);
   if (isNaN(s)){ return "-"; }
-  if (s < 60){ return s.toFixed(1) + " s"; }
-  if (s < 3600){ return Math.floor(s / 60) + " min " + Math.round(s % 60) + " s"; }
-  return Math.floor(s / 3600) + " h " + Math.round((s % 3600) / 60) + " min";
+  if (s < 60){ return t("fmt.dur.s", {s: s.toFixed(1)}); }
+  if (s < 3600){ return t("fmt.dur.m", {m: Math.floor(s / 60), s: Math.round(s % 60)}); }
+  return t("fmt.dur.h", {h: Math.floor(s / 3600), m: Math.round((s % 3600) / 60)});
 }
 var _old_newjob = async function(){
   var cmd = document.getElementById("newjob-cmd").value;
   var sid = document.getElementById("newjob-sub").value;
-  if (!cmd.trim()){ toast("cmd leer"); return; }
-  var ok = await showConfirm("Job anlegen", "Job für Submitter " + sid + " anlegen?");
+  if (!cmd.trim()){ toast(t("jobs.cmd.empty")); return; }
+  var ok = await showConfirm(t("confirm.new.job"), t("confirm.new.job.text", {id: sid}));
   if (!ok) return;
   await api("/admin/api/jobs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({cmd: cmd, submitter_id: sid})});
   document.getElementById("newjob-cmd").value = "";
-  toast("Job angelegt");
+  toast(t("toast.jobnew"));
   refreshJobs();
 };
 document.querySelectorAll("nav button").forEach(function(b){ b.addEventListener("click", function(){ showPage(b.dataset.page); }); });
 window.addEventListener("hashchange", function(){ if (PW){ showPage(pageFromHash()); } });
 
-if (PW){ tryLogin(USER, PW, true); } else { showLogin(""); }
+loadLang(LANG).then(function(){
+  if (PW){ tryLogin(USER, PW, true); } else { showLogin(""); }
+});
 </script>
 </body>
 </html>

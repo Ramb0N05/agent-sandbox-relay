@@ -376,7 +376,7 @@ async def t14():
     check("async function tryLogin(" in html and "tryLogin(USER, PW, true)" in html, "Reload nutzt tryLogin mit Session-Werten statt leerem Eingabefeld")
     check('doLogin(){ return tryLogin(' in html, "Login-Button führt über tryLogin mit Eingabefeldern")
     check("fromSession" in html and 'sessionStorage.removeItem("relayadminpw")' in html, "Abgelaufene Session wird verworfen (PW geleert)")
-    check("budget_max" in html and "Headroom" in html, "Einstellungen: Budget-Maximum mit Headroom-Anzeige")
+    check("budget_max" in html and "set.budget.container" in html and "Headroom" in open(os.path.join(RP, "lang", "de.json"), encoding="utf-8").read(), "Einstellungen: Budget-Maximum mit Headroom-Anzeige (i18n-Key + de.json)")
     check("vollstaendig" not in html and "vollständig" in html, "UI ohne Transliteration (vollständig)")
     tmpl = open(os.path.join(RP, "relay", "templates", "admin.html"), encoding="utf-8").read()
     check("__NONCE__" in tmpl, "Template behält Platzhalter")
@@ -1111,7 +1111,7 @@ async def t36():
     r = await mcp_req("tools/list")
     tools = _json.loads(r.body)["result"]["tools"]
     names = {t["name"] for t in tools}
-    check(len(names) == 14 and "sandbox_reboot" in names, "MCP tools/list: 14 sandbox_-Tools (53.: +sandbox_reboot)")
+    check(len(names) == 18 and "sandbox_reboot" in names and "sandbox_batch" in names, "MCP tools/list: 18 sandbox_-Tools (62.: +batch/wait/cancel/usage)")
     check(all("inputSchema" in t and t["inputSchema"]["type"] == "object" for t in tools), "MCP tools/list: inputSchema JSON-Schema pro Tool")
     check(tools[0]["inputSchema"]["required"] == ["cmd"], "MCP sandbox_run: required cmd")
 
@@ -1302,7 +1302,7 @@ def t39():
     check('id="metrics-graph"' in vm.HTML and "drawMetrics" in vm.HTML, "vmadmin: Status-Graph (Canvas) ersetzt RAM-Balken")
     check("st-rambar" not in vm.HTML, "vmadmin: alter RAM-Balken entfernt")
     check('id="relay-led"' in vm.HTML and 'id="st-endpoint"' in vm.HTML and "660" in vm.HTML, "vmadmin: Relay-Verbindung mit Endpoint + LED (gruen/rot)")
-    check("<th>Start</th><th>Dauer</th>" in vm.HTML and "fmtDur(en.duration_s)" in vm.HTML, "vmadmin: Verlauf mit Start/Ende/Dauer")
+    check('data-i18n="th.start"' in vm.HTML and 'data-i18n="th.dur"' in vm.HTML and "fmtDur(en.duration_s)" in vm.HTML, "vmadmin: Verlauf mit Start/Ende/Dauer (i18n, 62. Runde)")
     check("en.output" in vm.HTML and "dlg-hist-body" in vm.HTML, "vmadmin: Verlauf-Detail zeigt Befehlsausgabe")
     check('id="utab"' in vm.HTML and "unitAction" in vm.HTML and '["start", "restart", "stop"]' in vm.HTML, "vmadmin: Dienste-Seite Unit-Tabelle mit start/restart/stop")
     node = shutil.which("node")
@@ -1321,7 +1321,7 @@ def t39():
     check("st-bar" not in html_admin, "relayadmin: alter Budget-Balken entfernt")
     check('id="workerstab"' in html_admin and "refreshWorkers" in html_admin and "/admin/api/workers" in html_admin and "poll_active" in html_admin, "relayadmin: Worker-Liste mit last_seen + poll_active + Online-LED")
     check('id="jobtabs"' in html_admin and "btn-newjob-tab" in html_admin and "jobtab" in html_admin, "relayadmin: Jobs-Seite mit dynamischen Tabs je Submitter + eigener Eingabemaske (kein Reload)")
-    check("<th>Start</th><th>Ende</th><th>Dauer</th>" in html_admin and "fmtDur(j.duration_s)" in html_admin, "relayadmin: Job-Tabelle mit Start/Ende/Dauer")
+    check('t("th.start")' in html_admin and 't("th.end")' in html_admin and 't("th.dur")' in html_admin and "fmtDur(j.duration_s)" in html_admin, "relayadmin: Job-Tabelle mit Start/Ende/Dauer (i18n)")
     check(".cancel" in html_admin and "/admin/api/jobs/\" + jid + \"/cancel" in html_admin, "relayadmin: Abbrechen-Button -> POST /admin/api/jobs/<id>/cancel")
     if node:
         m = re.search(r"<script[^>]*>(.*?)</script>", html_admin, re.S)
@@ -1495,7 +1495,7 @@ async def t41():
     am = "Bearer " + dm["token"]
     r = await M.mcp_post(Req("/mcp", headers={"authorization": am}, body=_json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()), am)
     names = {t["name"] for t in _json.loads(r.body)["result"]["tools"]}
-    check("sandbox_reboot" in names and len(names) == 14, "MCP tools/list: 14 Tools inkl. sandbox_reboot")
+    check("sandbox_reboot" in names and len(names) == 18, "MCP tools/list: 18 Tools inkl. sandbox_reboot (62. Runde)")
 
     # agent reboot op (live im Sandbox, ohne echten reboot auszufuehren: delay path nur Popen)
     w2 = None if not harness.W2OK else harness.W2DIR
@@ -1566,7 +1566,9 @@ async def t41():
     check(os.path.exists(os.path.join(BASE, "API.md")), "API.md am Root vorhanden")
     check("| Method | Path |" in open(os.path.join(BASE, "API.md"), encoding="utf-8").read(), "API.md: tabellarische Endpunkt-Beschreibung")
     check("API.md" in wfr, "release.yml: API.md im relay-Artefakt")
-    check('workflows: ["tests-relay", "tests-worker", "docker-test"]' in wfr and "head_sha" in wfr, "release.yml: nur wenn ALLE CI-Workflows (inkl. docker-test) gruen")
+    check('workflows: ["tests-relay", "tests-worker", "docker-test", "live-test"]' in wfr and "head_sha" in wfr, "release.yml: nur wenn ALLE CI-Workflows (inkl. docker-test + live-test) gruen (62. Runde)")
+    wfl = open(os.path.join(BASE, ".github/workflows/live-test.yml"), encoding="utf-8").read()
+    check("worker/container/Dockerfile" in wfl and "docker build -t relay-live relay/" in wfl and "tools/call" in wfl and "sandbox_run" in wfl, "live-test.yml: baut beide Images, REST+MCP-Roundtrip gegen laufende Container (62. Runde)")
     check("test_api_live.py" in wf1 and "pip install fastapi==0.162.0" in wf1, "tests-relay.yml: reale Deps + real-ASGI-Test")
     rd2 = rd
     check("```bash" in rd2 and "## Install" in rd2 and "### relay" in rd2 and "### worker" in rd2 and "## Use" in rd2, "README: Codebloecke, Install in Schritten, Abschnitt pro Teil, Use-Abschnitt")
@@ -1795,6 +1797,92 @@ async def t43():
 
 
 
+async def t44():
+    # 62nd round: MCP-Aequivalente weiterer REST-Endpunkte - sandbox_batch (POST /jobs/batch),
+    # sandbox_wait (GET /jobs/<id>/wait), sandbox_cancel (POST /jobs/<id>/cancel), sandbox_usage (GET /usage)
+    import json as _json
+    fresh()
+    config._overrides.clear()
+    import relay.mcp as M
+    dw = await A.admin_create(A.TokenCreate(role="worker", name="w62"), Req(), OK_CREDS)
+    dm = await A.admin_create(A.TokenCreate(role="submitter", name="m62", worker_id=dw["id"], type="mcp"), Req(), OK_CREDS)
+    am = "Bearer " + dm["token"]
+
+    def mcp_req(method, params=None, rid=1):
+        body = _json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}).encode()
+        return M.mcp_post(Req("/mcp", headers={"authorization": am}, body=body), am)
+
+    r = await mcp_req("tools/list")
+    names = {t["name"] for t in _json.loads(r.body)["result"]["tools"]}
+    check(len(names) == 18 and {"sandbox_batch", "sandbox_wait", "sandbox_cancel", "sandbox_usage"} <= names,
+          "MCP tools/list: 18 Tools inkl. sandbox_batch/wait/cancel/usage (62. Runde)")
+
+    # sandbox_batch (wait=false): zwei Jobs landen in der Queue des Workers
+    r = await mcp_req("tools/call", {"name": "sandbox_batch", "arguments": {"cmds": [{"cmd": "echo b1"}, {"cmd": "echo b2", "timeout_s": 30}], "wait": False}})
+    res = _json.loads(r.body)["result"]["structuredContent"]
+    check(res["count"] == 2 and all(j["status_url"].startswith("/jobs/") for j in res["jobs"]), "MCP sandbox_batch: 2 LRO-Jobs")
+    b1, b2 = res["jobs"][0]["id"], res["jobs"][1]["id"]
+    check(store.jobs[b1]["status"] == "queued" and store.jobs[b2]["timeout_s"] == 30, "MCP sandbox_batch: Jobs queued mit Spec")
+    r = await mcp_req("tools/call", {"name": "sandbox_batch", "arguments": {"cmds": []}})
+    check(_json.loads(r.body)["error"]["code"] == -32602, "MCP sandbox_batch: leere cmds -> -32602")
+    r = await mcp_req("tools/call", {"name": "sandbox_batch", "arguments": {"cmds": [{"cmd": "x"}, {"nope": 1}]}})
+    check(_json.loads(r.body)["error"]["code"] == -32602, "MCP sandbox_batch: Eintrag ohne cmd -> -32602")
+
+    # sandbox_wait: wartet auf finalen Status (done setzen + Event feuern)
+    store.jobs[b1].update(status="done", output="b1\n", rc=0)
+    store.job_done.setdefault(b1, asyncio.Event()).set()
+    r = await mcp_req("tools/call", {"name": "sandbox_wait", "arguments": {"id": b1, "timeout_s": 5}})
+    res = _json.loads(r.body)["result"]["structuredContent"]
+    check(res["status"] == "done" and res["output"].strip() == "b1", "MCP sandbox_wait: finaler Job nach done")
+    # fremder Job -> isError
+    ds2 = await A.admin_create(A.TokenCreate(role="submitter", name="s62b", worker_id=dw["id"]), Req(), OK_CREDS)
+    r2 = await J.submit(J.Job(cmd="echo fremd"), Req("/jobs", headers={"authorization": "Bearer " + ds2["token"]}), "Bearer " + ds2["token"], None)
+    fjid = _json.loads(r2.body)["id"]
+    r = await mcp_req("tools/call", {"name": "sandbox_wait", "arguments": {"id": fjid, "timeout_s": 1}})
+    check(_json.loads(r.body)["result"]["isError"] is True, "MCP sandbox_wait: fremder Job -> isError")
+
+    # sandbox_cancel: queued -> cancelled + Control-Frame fuer den Worker
+    r = await mcp_req("tools/call", {"name": "sandbox_cancel", "arguments": {"id": b2}})
+    res = _json.loads(r.body)["result"]["structuredContent"]
+    check(res["ok"] is True and store.jobs[b2]["status"] == "cancelled" and store.ctrl.get(dw["id"], {}).get("op") == "killjob",
+          "MCP sandbox_cancel: cancelled + killjob-Control-Frame")
+    r = await mcp_req("tools/call", {"name": "sandbox_cancel", "arguments": {"id": b2}})
+    check(_json.loads(r.body)["result"]["isError"] is True, "MCP sandbox_cancel: bereits cancelled -> isError (409-REST-Aequivalent)")
+
+    # sandbox_usage: gleiche Struktur wie GET /usage
+    r = await mcp_req("tools/call", {"name": "sandbox_usage", "arguments": {}})
+    res = _json.loads(r.body)["result"]["structuredContent"]
+    u = J.usage_data()
+    check(res.get("service") == u["service"] and "sandbox_batch" in _json.dumps(res["mcp"]["tools"]) and "events" in _json.dumps(res["mcp"]),
+          "MCP sandbox_usage: usage_data inkl. neuer Tools + SSE-Hinweis")
+
+
+async def t45():
+    # 62nd round: i18n - relay/lang/<lang>.json (flat JSON, de+en mit identischen Keys), /admin/lang/<lang>.json,
+    # Sprachwahl in den Einstellungen ohne Reload (localStorage + loadLang + retranslate)
+    import json as _json
+    langdir = os.path.join(RP, "lang")
+    de = _json.load(open(os.path.join(langdir, "de.json"), encoding="utf-8"))
+    en = _json.load(open(os.path.join(langdir, "en.json"), encoding="utf-8"))
+    check(set(de) == set(en) and len(de) > 100, "i18n: de.json und en.json existieren mit identischen Keys (%d)" % len(de))
+    check(all(isinstance(v, str) and v for v in de.values()), "i18n: alle Werte sind nicht-leere Strings (flat key->string)")
+    check(de["nav.einstellungen"] == "Einstellungen" and en["nav.einstellungen"] == "Settings", "i18n: de als Referenz, en Uebersetzung")
+    r = await A.admin_lang("de")
+    check(r.status_code == 200 and _json.loads(r.body)["nav.status"] == "Status", "i18n: GET /admin/lang/de.json -> 200 + Inhalt")
+    r = await A.admin_lang("en")
+    check(_json.loads(r.body)["nav.status"] == "Status", "i18n: GET /admin/lang/en.json -> 200")
+    h = await h401(A.admin_lang, "xx")
+    check(h is not None and h.status_code == 404, "i18n: unggueltige Sprache -> 404")
+    h = await h401(A.admin_lang, "../relay")
+    check(h is not None and h.status_code == 404, "i18n: Pfad-Traversal in lang -> 404")
+    check(r.headers.get("Cache-Control") == "no-store", "i18n: no-store (kein Strg+F5 noetig)")
+    html = open(os.path.join(RP, "relay", "templates", "admin.html"), encoding="utf-8").read()
+    check('data-i18n="nav.status"' in html and "data-i18n-ph=" in html, "i18n: data-i18n/data-i18n-ph Attribute im Template")
+    check('id="set-lang"' in html and 'id="btn-set-lang"' in html and "relayadmin-lang" in html, "i18n: Sprachwahl in den Einstellungen (Select + localStorage)")
+    check("loadLang(LANG)" in html and "retranslate()" in html and 'fetch("/admin/lang/" + lang + ".json"' in html, "i18n: sofortiges Anwenden ohne Reload")
+    check("function t(k, vars)" in html, "i18n: t()-Helfer mit {var}-Interpolation")
+
+
 async def main():
     import harness
     if not harness.RELAY_OK and "relay" == "relay":
@@ -1863,6 +1951,10 @@ async def main():
     r = t42()
     if asyncio.iscoroutine(r): await r
     r = t43()
+    if asyncio.iscoroutine(r): await r
+    r = t44()
+    if asyncio.iscoroutine(r): await r
+    r = t45()
     if asyncio.iscoroutine(r): await r
     print("PASS: %d FAIL: %d" % (harness.PASS, harness.FAIL))
     sys.exit(1 if harness.FAIL else 0)

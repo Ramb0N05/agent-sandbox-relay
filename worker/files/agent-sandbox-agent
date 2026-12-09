@@ -63,7 +63,8 @@ STATE_FILE = os.path.join(os.path.dirname(ENDPOINT_FILE), "agent-state.json")
 HISTORY_OUTMAX = 16 * 1024  # Output-Deckel pro History-Eintrag (vmadmin-Detail)
 CURRENT_JOB = {"jid": None, "proc": None}  # laufender Job fuer killjob (Control-Frame)
 # 54th round: Version-Handshake (in jedem Result an den Relay), Heartbeat, Partial
-VERSION_FILE_AGENT = "/etc/vmadmin.version"
+# 62nd round: Pfad per Env uebersteuerbar (Container-Worker: read-only /etc, Version liegt in /opt/agent)
+VERSION_FILE_AGENT = os.environ.get("AGENT_SANDBOX_VERSION_FILE", "/etc/vmadmin.version")
 HEARTBEAT_S = 30           # Lease-Heartbeat-Intervall
 PARTIAL_S = 10             # Partial-Result-Intervall
 

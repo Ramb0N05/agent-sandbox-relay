@@ -80,6 +80,45 @@ TOOLS = [
         },
     },
     {
+        "name": "sandbox_batch",
+        "description": "mehrere Jobs auf einmal einreichen (REST POST /jobs/batch; max 50). wait=true wartet, bis alle fertig sind oder timeout_s ablaeuft. Jedem Eintrag entspricht eine JobSpec {cmd, timeout_s?, cwd?, env?, delay_s?, run_at?}.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cmds": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "object"}},
+                "wait": {"type": "boolean", "default": True},
+                "timeout_s": {"type": "integer", "minimum": 1, "maximum": 300, "default": 60},
+            },
+            "required": ["cmds"],
+        },
+    },
+    {
+        "name": "sandbox_wait",
+        "description": "auf die Fertigstellung eines eigenen Jobs warten (REST GET /jobs/<id>/wait): liefert den Job bei done/failed/cancelled, sonst nach timeout_s den Zwischenstand.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "timeout_s": {"type": "integer", "minimum": 1, "maximum": 300, "default": 60},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "sandbox_cancel",
+        "description": "eigenen Job abbrechen (REST POST /jobs/<id>/cancel): Status sofort 'cancelled', laufender Prozess wird auf dem Worker per Control-Frame beendet.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}},
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "sandbox_usage",
+        "description": "API-Dokumentation des Relays (REST GET /usage): Rollen, Grenzen, Endpunkte, MCP-Tools. Hinweis: der SSE-Stream GET /jobs/<id>/events hat keine MCP-Entsprechung - tools/call ist in MCP 2025-06-18 strikt Request/Response (kein Streaming innerhalb eines Tool-Results); Fortschritt stattdessen per sandbox_wait/sandbox_job abfragen.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "sandbox_upload",
         "description": "Datei in den Relay-Dateispeicher laden (base64); die id per Job 'FETCH <id> <zielpfad>' "
                        "in die VM holen. Limit: datei_bytes_roh (siehe /usage).",
@@ -208,6 +247,42 @@ async def _wait_done(jid, timeout_s):
             return
 
 
+_FINAL_STATUSES = ("done", "failed", "cancelled")
+
+
+async def _wait_final(jid, timeout_s):
+    # wie REST GET /jobs/<id>/wait: wartet auf done/failed/cancelled (nicht nur done)
+    deadline = time.monotonic() + timeout_s
+    ev = store.job_done.setdefault(jid, asyncio.Event())
+    while True:
+        ev.clear()
+        j = store.jobs.get(jid)
+        if j is not None and j["status"] in _FINAL_STATUSES:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=remaining)
+        except asyncio.TimeoutError:
+            return
+
+
+def _spec_from_args(item):
+    # MCP-Batch-Eintrag -> JobSpec (gleiche Validierung wie REST POST /jobs)
+    from .jobs import JobSpec
+    if not isinstance(item, dict) or not isinstance(item.get("cmd"), str):
+        raise _RpcError(-32602, "Invalid params", "jeder cmds-Eintrag braucht cmd (string)")
+    env = item.get("env")
+    if env is not None and not isinstance(env, dict):
+        raise _RpcError(-32602, "Invalid params", "env muss Objekt sein")
+    try:
+        return JobSpec(cmd=item["cmd"], timeout_s=item.get("timeout_s"), cwd=item.get("cwd"),
+                       env=env, delay_s=item.get("delay_s"), run_at=item.get("run_at"))
+    except Exception as e:
+        raise _RpcError(-32602, "Invalid params", "ungueltige JobSpec: %s" % e)
+
+
 def _arg(args, key, typ, required=False, default=None, lo=None, hi=None, maxlen=None):
     if key not in args or args[key] is None:
         if required:
@@ -264,6 +339,56 @@ async def _call_tool(sub, name, args):
         mine = [j for j in store.jobs.values() if j.get("submitter_id") == sub["id"]]
         mine.sort(key=lambda j: j.get("ts") or 0, reverse=True)
         return {"jobs": [_job_view(j, with_output=False) for j in mine[:limit]], "count": len(mine[:limit])}
+    if name == "sandbox_batch":
+        # REST-Aequivalent POST /jobs/batch (54. Runde): mehrere Jobs, max 50
+        cmds = args.get("cmds")
+        if not isinstance(cmds, list) or not 1 <= len(cmds) <= 50:
+            raise _RpcError(-32602, "Invalid params", "cmds muss Array mit 1-50 Eintraegen sein")
+        wait = _arg(args, "wait", bool, default=True)
+        wait_s = _arg(args, "timeout_s", int, default=60, lo=1, hi=300)
+        out = []
+        jids = []
+        for item in cmds:
+            spec = _spec_from_args(item)
+            try:
+                jid, replayed = jobs_mod.submit_job(sub, spec)
+            except (ValueError, LookupError) as e:
+                raise _ToolError(str(e))
+            jids.append(jid)
+            out.append({"id": jid, "status": "queued", "idempotency_replay": replayed,
+                        "status_url": "/jobs/%s" % jid, "cancel_url": "/jobs/%s/cancel" % jid})
+        if wait:
+            for jid in jids:
+                await _wait_final(jid, wait_s)
+        res = {"jobs": out, "count": len(out)}
+        if wait:
+            res["results"] = [_job_view(jobs_mod.own_job(sub, jid)) for jid in jids]
+        return res
+    if name == "sandbox_wait":
+        # REST-Aequivalent GET /jobs/<id>/wait
+        jid = _arg(args, "id", str, required=True, maxlen=64)
+        wait_s = _arg(args, "timeout_s", int, default=60, lo=1, hi=300)
+        try:
+            jobs_mod.own_job(sub, jid)
+        except (KeyError, PermissionError):
+            raise _ToolError("Job nicht gefunden oder nicht eigener: %s" % jid)
+        await _wait_final(jid, wait_s)
+        return _job_view(jobs_mod.own_job(sub, jid))
+    if name == "sandbox_cancel":
+        # REST-Aequivalent POST /jobs/<id>/cancel (52. Runde)
+        jid = _arg(args, "id", str, required=True, maxlen=64)
+        try:
+            jobs_mod.own_job(sub, jid)
+        except (KeyError, PermissionError):
+            raise _ToolError("Job nicht gefunden oder nicht eigener: %s" % jid)
+        try:
+            jobs_mod.cancel_job(jid)
+        except ValueError as e:
+            raise _ToolError(str(e))
+        return {"ok": True, "id": jid, "status": "cancelled"}
+    if name == "sandbox_usage":
+        # REST-Aequivalent GET /usage
+        return jobs_mod.usage_data()
     if name == "sandbox_upload":
         data_b64 = _arg(args, "data_base64", str, required=True)
         name_a = _arg(args, "name", str, default=None, maxlen=128)

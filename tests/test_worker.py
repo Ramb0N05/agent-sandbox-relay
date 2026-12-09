@@ -257,9 +257,9 @@ async def t28():
 
     # relayadmin: Titel wie vmadmin ("sandbox-relay Verwaltung", "Verwaltung" im span -> Akzentfarbe)
     check("<title>sandbox-relay Verwaltung</title>" in ah, "relayadmin: Titel 'sandbox-relay Verwaltung'")
-    check("<h1>sandbox-relay <span>Verwaltung</span></h1>" in ah, "relayadmin: h1 'sandbox-relay <span>Verwaltung</span>'")
+    check('<h1>sandbox-relay <span data-i18n="app.title.span">Verwaltung</span></h1>' in ah, "relayadmin: h1 mit i18n-span (62. Runde)")
     check("header h1 span{color:var(--acc)}" in ah, "relayadmin: span-Akzentfarbe wie vmadmin")
-    check('"angemeldet als " + USER + " · v" + (d.version || "?")' in ah, "relayadmin: Version unter angemeldet-Info")
+    check('t("mode.user", {user: USER, version: (d.version || "?")})' in ah, "relayadmin: Version unter angemeldet-Info (i18n, 62. Runde)")
     # relayadmin: Version aus relay/VERSION -> state -> UI
     vfile = os.path.join(RP, "relay", "VERSION") if os.path.exists(os.path.join(RP, "relay", "VERSION")) else None
     check(os.path.exists(vfile), "relay/VERSION existiert")
@@ -278,8 +278,8 @@ async def t28():
     wv = open(w2p("VERSION"), encoding="ascii").read().strip()
     check(re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?", wv) is not None, "worker VERSION-Datei semver (aktuell %s)" % wv)
     check('"version": VERSION,' in vm_src, "vmadmin: version in read_state()")
-    check('"angemeldet (admin) · v" + (d.version || "?")' in vm_src, "vmadmin: Version unter angemeldet-Info (Login + refreshStatus)")
-    check(vm_src.count('angemeldet (admin) · v') == 2, "vmadmin: Version in tryLogin UND refreshStatus")
+    check('t("mode", {version: (d.version || "?")})' in vm_src, "vmadmin: Version unter angemeldet-Info (Login + refreshStatus, i18n 62. Runde)")
+    check(vm_src.count('t("mode", {version: (d.version || "?")})') == 2, "vmadmin: Version in tryLogin UND refreshStatus")
     boot28 = open(w2p("vm-bootstrap"), encoding="utf-8").read()
     check('cp "$D/VERSION" /etc/vmadmin.version' in boot28, "vm-bootstrap: schreibt /etc/vmadmin.version aus Repo-VERSION (automatisiert)")
 
@@ -339,7 +339,7 @@ def t30():
         check(hasattr(vm, "restart_agent"), "vmadmin: restart_agent() helper vorhanden")
         src = open(w2p("vmadmin"), encoding="utf-8").read()
         check("resp[\"warning\"] = \"Token gespeichert" in src, "vmadmin: Token-Endpunkt antwortet bei Restart-Fehler mit 200+warning")
-        check("warnings.push(" in src and "WARNUNG: " in src and "waitAgentRestart" in src, "vmadmin JS: warnings werden gesammelt und im Ergebnis-Dialog/Toast gezeigt (47. Runde)")
+        check("warnings.push(" in src and 't("set.save.warn"' in src and "waitAgentRestart" in src, "vmadmin JS: warnings werden gesammelt und im Ergebnis-Dialog/Toast gezeigt (47. Runde, i18n 62.)")
 
         def start_server(systemctl_rc):
             with open(os.path.join(bindir, "systemctl"), "w") as f:
@@ -394,7 +394,7 @@ def t31():
     check("Token konnte nicht geschrieben werden" in src and "Endpoint konnte nicht geschrieben werden" in src,
           "vmadmin: write_atomic-Fehler -> 500 mit klarer Ursache")
     check("function toast(msg, ms, kind){" in src and "ms || 2600" in src, "vmadmin: toast(msg, ms, kind) mit Default 2600 ms (44. Runde: kind err/warn)")
-    check('toast("Fehler " + r.status + ": " + t.slice(0, 1000), 30000, "err")' in src, "vmadmin: api-Fehler-Toast 30 s + 1000 Zeichen + err")
+    check('t("toast.error", {code: r.status, text: t2.slice(0, 1000)}), 30000, "err"' in src, "vmadmin: api-Fehler-Toast 30 s + 1000 Zeichen + err (i18n 62.)")
     check("warnings.push(r1.warning)" in src and "warnings.push(r2.warning)" in src, "vmadmin: WARNUNG aus endpoint/token wird gesammelt (saveSettings, 47. Runde)")
     check("max-width:90vw" in src and "white-space:pre-wrap" in src, "vmadmin: Toast-CSS umbrechbar/breit (kopierbar)")
     node = shutil.which("node")
@@ -426,7 +426,7 @@ def t32():
     check('id="toast-msg"' in src and 'id="toast-copy"' in src, "vmadmin: Toast-Markup mit msg-span + kopieren-Button")
     check(".toast.err{border-color:#e5484d" in src and ".toast.warn{" in src, "vmadmin: .toast.err rot, .toast.warn gelb")
     check('t.classList.toggle("err", kind === "err")' in src, "vmadmin: toast kind=err -> rot")
-    check('toast("Fehler " + r.status + ": " + t.slice(0, 1000), 30000, "err")' in src, "vmadmin: api-Fehler -> err + 30 s")
+    check('t("toast.error", {code: r.status, text: t2.slice(0, 1000)}), 30000, "err"' in src, "vmadmin: api-Fehler -> err + 30 s (i18n 62.)")
     check("waitAgentRestart(warnings)" in src, "vmadmin: WARNUNG fliesst in den Warte/Ergebnis-Dialog (47. Runde)")
     # 4) copyToast: clipboard nur in secure context (http://IP ist keiner) + execCommand-Fallback
     check("window.isSecureContext" in src and "navigator.clipboard.writeText" in src, "vmadmin: Clipboard API nur bei secure context (Quelle 212)")
@@ -646,6 +646,52 @@ def t38():
 
 
 
+def t39():
+    # 62nd round: i18n - worker/lang/<lang>.json (flat JSON, de+en identische Keys), vmadmin serviert
+    # /admin/lang/<lang>.json, Sprachwahl in den Einstellungen ohne Reload, vm-bootstrap installiert die Dateien
+    import json as _json
+    langdir = os.path.join(WP, "lang")
+    de = _json.load(open(os.path.join(langdir, "de.json"), encoding="utf-8"))
+    en = _json.load(open(os.path.join(langdir, "en.json"), encoding="utf-8"))
+    check(set(de) == set(en) and len(de) > 80, "i18n: worker de.json/en.json mit identischen Keys (%d)" % len(de))
+    check(de["nav.einstellungen"] == "Einstellungen" and en["nav.einstellungen"] == "Settings", "i18n: de Referenz, en Uebersetzung")
+    vm_src = open(w2p("vmadmin"), encoding="utf-8").read()
+    check('"/admin/lang/"' in vm_src and 'LANG_DIR' in vm_src and 'VMADMIN_LANG_DIR' in vm_src, "vmadmin: /admin/lang/<lang>.json Route + LANG_DIR (env-override)")
+    check('re.fullmatch(r"[a-z]{2}"' in vm_src, "vmadmin: Sprachcode validiert (kein Pfad-Traversal)")
+    check("Cache-Control" in vm_src and "no-store" in vm_src, "vmadmin: no-store (kein Strg+F5 noetig)")
+    check('data-i18n="nav.status"' in vm_src and 'id="set-lang"' in vm_src and "vmadmin-lang" in vm_src, "vmadmin: data-i18n + Sprachwahl in den Einstellungen")
+    check("loadLang(LANG)" in vm_src and "retranslate()" in vm_src and 'fetch("/admin/lang/" + lang + ".json"' in vm_src, "vmadmin: sofortiges Anwenden ohne Reload")
+    boot = open(w2p("vm-bootstrap"), encoding="utf-8").read()
+    check("lang/de.json lang/en.json" in boot and "/usr/local/share/vmadmin/lang/de.json" in boot, "vm-bootstrap: installiert worker/lang nach /usr/local/share/vmadmin/lang")
+    ud = open(w2p("user-data.yaml"), encoding="utf-8").read()
+    check("lang/de.json lang/en.json" in ud, "cloud-init: eingebettetes vm-bootstrap enthaelt die lang-Dateien")
+
+
+def t40():
+    # 62nd round: Container-Worker (Arch) - worker/container/{Dockerfile,compose.yml,entrypoint.sh}
+    cdir = os.path.join(WP, "container")
+    check(os.path.isdir(cdir), "container: worker/container/ existiert")
+    df = open(os.path.join(cdir, "Dockerfile"), encoding="utf-8").read()
+    check("FROM archlinux" in df, "container Dockerfile: Arch-Base")
+    check("files/agent-sandbox-agent" in df and "chmod 0700" in df, "container Dockerfile: Agent als 0700 kopiert")
+    check("USER 10001:10001" in df, "container Dockerfile: non-root numeric USER")
+    check("AGENT_SANDBOX_VERSION_FILE" in df and "AGENT_SANDBOX_TOKEN_FILE" in df, "container Dockerfile: Config-Pfade per Env (tmpfs)")
+    check("openssh" not in df, "container Dockerfile: kein SSH-Server im Image (wie VM: openssh entfernt)")
+    comp = open(os.path.join(cdir, "compose.yml"), encoding="utf-8").read()
+    check("https://github.com/Ramb0N05/agent-sandbox-relay.git#main:worker" in comp and "dockerfile: container/Dockerfile" in comp,
+          "container compose: Build aus dem Repo (context worker/, wie relay ...#main:relay)")
+    for k in ("read_only: true", "cap_drop:", "- ALL", "no-new-privileges:true", "pids_limit:", "mem_limit:", "tmpfs:"):
+        check(k in comp, "container compose: Haertung %s" % k)
+    check(not re.search(r"(?m)^\\s*ports:", comp), "container compose: keine veroeffentlichten Ports (nur ausgehend wie VM-NAT ohne DNAT)")
+    check("privileged: true" not in comp and "/var/run/docker.sock" not in comp, "container compose: nicht privileged, kein docker.sock")
+    check("AGENT_SANDBOX_ENDPOINT" in comp and "AGENT_SANDBOX_TOKEN" in comp, "container compose: Endpoint/Token per Env (keine Secrets im Repo)")
+    ep = open(os.path.join(cdir, "entrypoint.sh"), encoding="utf-8").read()
+    check("AGENT_SANDBOX_ENDPOINT" in ep and "worker-token" in ep and "exec /usr/local/bin/agent-sandbox-agent" in ep,
+          "container entrypoint: schreibt Endpoint/Token in tmpfs + exec Agent")
+    ag = open(w2p("agent-sandbox-agent"), encoding="utf-8").read()
+    check('AGENT_SANDBOX_VERSION_FILE' in ag, "agent: VERSION-Datei per Env uebersteuerbar (Container)")
+
+
 async def main():
     import harness
     if not harness.RELAY_OK and "worker" == "relay":
@@ -672,6 +718,10 @@ async def main():
     r = t35()
     if asyncio.iscoroutine(r): await r
     r = t38()
+    if asyncio.iscoroutine(r): await r
+    r = t39()
+    if asyncio.iscoroutine(r): await r
+    r = t40()
     if asyncio.iscoroutine(r): await r
     print("PASS: %d FAIL: %d" % (harness.PASS, harness.FAIL))
     sys.exit(1 if harness.FAIL else 0)

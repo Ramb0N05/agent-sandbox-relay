@@ -64,7 +64,8 @@ VM transfer: submit `FETCH <id> <path>` / `SEND <path>` as job cmd; SEND result 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | POST | `/mcp` | submitter type `mcp` | MCP Streamable HTTP 2025-06-18 over JSON-RPC 2.0; `Accept: application/json, text/event-stream`; notifications → 202; `GET/DELETE /mcp` → 405 |
-| methods | `initialize`, `ping`, `tools/list`, `tools/call` | | tools: `sandbox_run` (cmd, wait, timeout_s, job_timeout_s, cwd, env), `sandbox_job`, `sandbox_jobs`, `sandbox_upload`, `sandbox_download`, `sandbox_processes`, `sandbox_kill`, `sandbox_sysinfo`, `sandbox_status`, `sandbox_metrics`, `sandbox_units`, `sandbox_unit_status`, `sandbox_unit_action`, `sandbox_reboot` |
+| methods | `initialize`, `ping`, `tools/list`, `tools/call` | | tools: `sandbox_run` (cmd, wait, timeout_s, job_timeout_s, cwd, env), `sandbox_batch` (cmds ≤50, wait, timeout_s), `sandbox_job`, `sandbox_jobs`, `sandbox_wait` (id, timeout_s), `sandbox_cancel` (id), `sandbox_usage`, `sandbox_upload`, `sandbox_download`, `sandbox_processes`, `sandbox_kill`, `sandbox_sysinfo`, `sandbox_status`, `sandbox_metrics`, `sandbox_units`, `sandbox_unit_status`, `sandbox_unit_action`, `sandbox_reboot` |
+| not mapped | `GET /jobs/{id}/events` (SSE) | — | no MCP-conformant equivalent: `tools/call` is strictly request/response in MCP 2025-06-18 (no streaming inside a tool result); poll progress via `sandbox_wait`/`sandbox_job` instead |
 
 ## Admin (HTTP Basic or mTLS client cert)
 

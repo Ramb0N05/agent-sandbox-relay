@@ -31,6 +31,8 @@ TOKEN_FILE = os.path.join(CONF_DIR, "worker-token")
 ENDPOINT_FILE = os.path.join(CONF_DIR, "endpoint")
 ADMIN_HASH_FILE = os.path.join(CONF_DIR, "admin-hash")
 VERSION_FILE = "/etc/vmadmin.version"  # einzige Wahrheit zur Laufzeit; wird von vm-bootstrap (install/update) aus der Repo-VERSION-Datei geschrieben
+# 62nd round: i18n - flat JSON key->string per language in worker/lang/<lang>.json (installiert nach /usr/local/share/vmadmin/lang)
+LANG_DIR = os.environ.get("VMADMIN_LANG_DIR", "/usr/local/share/vmadmin/lang")
 
 
 def read_version():
@@ -339,7 +341,7 @@ HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sandbox-worker Verwaltung</title>
+<title>sandbox-worker Verwaltung</title> <!-- replaced by applyLang() with t("app.title") -->
   <link rel="icon" href="data:,">  <!-- leeres Icon: kein favicon-Request -> kein 404 in der Konsole (MDN link rel=icon) -->
 <style>
 :root{
@@ -409,66 +411,66 @@ label.field input{width:100%}
 </head>
 <body>
 <header>
-  <h1>sandbox-worker <span>Verwaltung</span></h1>
+  <h1>sandbox-worker <span data-i18n="app.title.span">Verwaltung</span></h1>
   <div class="muted" id="mode"></div>
   <nav id="nav">
-    <button data-page="status">Status</button>
-    <button data-page="einstellungen">Einstellungen</button>
-    <button data-page="dienste">Dienste</button>
-    <button data-page="verlauf">Verlauf</button>
-    <button data-page="terminal">Terminal</button>
-    <button data-page="logout">Logout</button>
+    <button data-page="status" data-i18n="nav.status">Status</button>
+    <button data-page="einstellungen" data-i18n="nav.einstellungen">Einstellungen</button>
+    <button data-page="dienste" data-i18n="nav.dienste">Dienste</button>
+    <button data-page="verlauf" data-i18n="nav.verlauf">Verlauf</button>
+    <button data-page="terminal" data-i18n="nav.terminal">Terminal</button>
+    <button data-page="logout" data-i18n="nav.logout">Logout</button>
   </nav>
 </header>
 <main>
 
 <section class="page" id="page-login">
   <div class="card" id="login">
-    <h2 style="margin-top:0">Login</h2>
+    <h2 style="margin-top:0" data-i18n="login.title">Login</h2>
     <p class="muted" id="loginmsg"></p>
-    <label>Passwort <input type="password" id="pw" placeholder="Admin-Passwort" autocomplete="current-password"></label>
-    <button class="primary" id="btn-login">Anmelden</button>
+    <label><span data-i18n="login.pw">Passwort</span> <input type="password" id="pw" data-i18n-ph="login.pw.ph" placeholder="Admin-Passwort" autocomplete="current-password"></label>
+    <button class="primary" id="btn-login" data-i18n="login.btn">Anmelden</button>
   </div>
 </section>
 
 <section class="page" id="page-status">
-  <h2>Status</h2>
+  <h2 data-i18n="status.title">Status</h2>
   <div class="row">
-    <label class="row" style="gap:.35rem"><input type="checkbox" id="auto" checked> Auto-Refresh alle <input type="number" id="auto-int" min="1" max="30" value="5" style="width:4.5em"> s</label>
-    <button id="btn-status-refresh">Aktualisieren</button>
+    <label class="row" style="gap:.35rem"><input type="checkbox" id="auto" checked> <span data-i18n="status.auto">Auto-Refresh alle</span> <input type="number" id="auto-int" min="1" max="30" value="5" style="width:4.5em"> <span data-i18n="status.auto.unit">s</span></label>
+    <button id="btn-status-refresh" data-i18n="status.refresh">Aktualisieren</button>
     <span class="muted" id="status-ts"></span>
   </div>
   <div class="grid">
-    <div class="stat"><b id="st-host">-</b><small>Hostname</small></div>
-    <div class="stat"><b id="st-uptime">-</b><small>Uptime</small></div>
-    <div class="stat"><b id="st-load">-</b><small>Last 1/5/15</small></div>
-    <div class="stat"><b id="st-kernel">-</b><small>Kernel</small></div>
+    <div class="stat"><b id="st-host">-</b><small data-i18n="st.hostname">Hostname</small></div>
+    <div class="stat"><b id="st-uptime">-</b><small data-i18n="st.uptime">Uptime</small></div>
+    <div class="stat"><b id="st-load">-</b><small data-i18n="st.load">Last 1/5/15</small></div>
+    <div class="stat"><b id="st-kernel">-</b><small data-i18n="st.kernel">Kernel</small></div>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">Relay-Verbindung</h3>
-    <p>Endpoint: <span class="mono" id="st-endpoint">-</span>
+    <h3 style="margin-top:0" data-i18n="st.relay.title">Relay-Verbindung</h3>
+    <p><span data-i18n="st.endpoint">Endpoint:</span> <span class="mono" id="st-endpoint">-</span>
       <span id="relay-led" style="display:inline-block;width:.9em;height:.9em;border-radius:50%;background:#666;margin:0 .3em"></span>
       <span class="muted" id="st-relay">-</span></p>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">CPU &amp; RAM - Verlauf letzte 2 h <span class="muted">(Sample alle 5 s)</span></h3>
+    <h3 style="margin-top:0"><span data-i18n="st.graph.title">CPU &amp; RAM - Verlauf letzte 2 h</span> <span class="muted" id="st-graph-sample">(Sample alle 5 s)</span></h3>
     <canvas id="metrics-graph" style="width:100%;height:170px;border:1px solid #333;border-radius:6px;background:#0b0b0b"></canvas>
     <div id="metrics-tip" style="display:none;position:fixed;pointer-events:none;background:#111;border:1px solid #555;border-radius:6px;padding:.3rem .5rem;font-size:.8rem;z-index:9"></div>
     <p class="muted" id="st-ram"></p>
     <p class="muted" id="st-cpu"></p>
     <p class="muted" id="st-avg"></p>
-    <h3 style="margin-bottom:0">Datentraeger-IO &amp; Netzwerk <span class="muted">(Bytes/s, letzte 2 h)</span></h3>
+    <h3 style="margin-bottom:0"><span data-i18n="st.graph.io">Datentraeger-IO &amp; Netzwerk</span> <span class="muted" id="st-graph-io-unit">(Bytes/s, letzte 2 h)</span></h3>
     <canvas id="metrics-graph-io" style="width:100%;height:150px;border:1px solid #333;border-radius:6px;background:#0b0b0b"></canvas>
     <p class="muted" id="st-io"></p>
     <p class="muted" id="st-avg-io"></p>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">Dateisystem ( / )</h3>
+    <h3 style="margin-top:0" data-i18n="st.disk.title">Dateisystem ( / )</h3>
     <div class="bar"><div id="st-diskbar"></div></div>
     <p class="muted" id="st-disk"></p>
   </div>
   <div class="card">
-    <h3 style="margin-top:0">Dienste</h3>
+    <h3 style="margin-top:0" data-i18n="st.services.title">Dienste</h3>
     <table><tbody>
       <tr><th>agent-sandbox-agent</th><td id="st-agent" class="mono">-</td></tr>
       <tr><th>ttyd-worker</th><td id="st-ttyd" class="mono">-</td></tr>
@@ -477,70 +479,77 @@ label.field input{width:100%}
 </section>
 
 <section class="page" id="page-einstellungen">
-  <h2>Relay-Endpoint <span class="muted">(Adresse des Relay-Servers)</span></h2>
+  <h2><span data-i18n="set.title">Relay-Endpoint</span> <span class="muted" data-i18n="set.ep.sub">(Adresse des Relay-Servers)</span></h2>
   <div class="card">
     <p class="muted" id="ep-cur">aktuelles Endpoint: -</p>
-    <label class="field">Neues Relay-Endpoint (https://...)
-      <input id="ep" type="text" placeholder="https://..." autocomplete="off"></label>
-    <p class="muted">Ohne diese Karte bleibt der Platzhalter aus der cloud-init-Konfiguration aktiv. Der Agent liest das Endpoint nur beim Start, deshalb der Neustart.</p>
+    <label class="field"><span data-i18n="set.ep.label">Neues Relay-Endpoint (https://...)</span>
+      <input id="ep" type="text" data-i18n-ph="set.ep.ph" placeholder="https://..." autocomplete="off"></label>
+    <p class="muted" data-i18n="set.ep.hint">Ohne diese Karte bleibt der Platzhalter aus der cloud-init-Konfiguration aktiv. Der Agent liest das Endpoint nur beim Start, deshalb der Neustart.</p>
   </div>
-  <h2>Worker-Token <span class="muted">(Relay-Anmeldung des Agenten)</span></h2>
+  <h2><span data-i18n="set.tok.title">Worker-Token</span> <span class="muted" data-i18n="set.tok.sub">(Relay-Anmeldung des Agenten)</span></h2>
   <div class="card">
     <p class="muted" id="token-mask">aktuelles Token: -</p>
-    <label class="field">Neues Worker-Token (aus der Relay-Verwaltung kopieren)
-      <input id="tok" type="password" placeholder="Token einsetzen" autocomplete="off"></label>
-    <p class="muted">Nach dem Speichern zieht der Agent Jobs mit dem neuen Token; ein restart ist nötig, weil der Agent das Token beim Start liest.</p>
+    <label class="field"><span data-i18n="set.tok.label">Neues Worker-Token (aus der Relay-Verwaltung kopieren)</span>
+      <input id="tok" type="password" data-i18n-ph="set.tok.ph" placeholder="Token einsetzen" autocomplete="off"></label>
+    <p class="muted" data-i18n="set.tok.hint">Nach dem Speichern zieht der Agent Jobs mit dem neuen Token; ein restart ist nötig, weil der Agent das Token beim Start liest.</p>
   </div>
-  <h2>Admin-Passwort <span class="muted">(dieses Login)</span></h2>
+  <h2><span data-i18n="set.pw.title">Admin-Passwort</span> <span class="muted" data-i18n="set.pw.sub">(dieses Login)</span></h2>
   <div class="card">
-    <label class="field">Aktuelles Passwort <input id="oldpw" type="password" autocomplete="current-password"></label>
-    <label class="field">Neues Passwort (8-128 Zeichen) <input id="newpw" type="password" autocomplete="new-password"></label>
+    <label class="field"><span data-i18n="set.pw.old">Aktuelles Passwort</span> <input id="oldpw" type="password" autocomplete="current-password"></label>
+    <label class="field"><span data-i18n="set.pw.new">Neues Passwort (8-128 Zeichen)</span> <input id="newpw" type="password" autocomplete="new-password"></label>
   </div>
-  <h2>Update <span class="muted">(Worker-Dateien aus dem GitHub-Repo)</span></h2>
+  <h2><span data-i18n="set.update.title">Update</span> <span class="muted" data-i18n="set.update.sub">(Worker-Dateien aus dem GitHub-Repo)</span></h2>
   <div class="card">
-    <p class="muted">Aktualisiert die komplette VM-Umgebung wie nach einem --recreate (alle Worker-Dateien + Units + VERSION + Pakete/Config aus der cloud-init; raw@Commit-SHA, immutable) - nur die bestehende Konfiguration (Token, Endpoint, Admin-Passwort in ~/.config/agent-sandbox) bleibt erhalten. Installiert per sudo, startet agent-sandbox-agent und ttyd-worker neu, vm-admin detached. Der vm-admin-Neustart läuft detached (systemd-run --on-active=2s) - diese Seite lädt danach automatisch neu.</p>
-    <div class="row"><button class="primary" id="btn-vm-update">Update starten</button><span class="muted" id="vm-update-msg"></span></div>
+    <p class="muted" data-i18n="set.update.hint">Aktualisiert die komplette VM-Umgebung wie nach einem --recreate (alle Worker-Dateien + Units + VERSION + Pakete/Config aus der cloud-init; raw@Commit-SHA, immutable) - nur die bestehende Konfiguration (Token, Endpoint, Admin-Passwort in ~/.config/agent-sandbox) bleibt erhalten. Installiert per sudo, startet agent-sandbox-agent und ttyd-worker neu, vm-admin detached. Der vm-admin-Neustart läuft detached (systemd-run --on-active=2s) - diese Seite lädt danach automatisch neu.</p>
+    <div class="row"><button class="primary" id="btn-vm-update" data-i18n="set.update.btn">Update starten</button><span class="muted" id="vm-update-msg"></span></div>
   </div>
-  <h2>Einstellungen speichern</h2>
+  <h2 data-i18n="set.lang.title">Sprache (Language)</h2>
   <div class="card">
-    <p class="muted">Uebernimmt alle oben eingetragenen Werte mit einem Klick. Ob ein Agent-Neustart noetig ist, wird automatisch erkannt (Endpoint oder Token geaendert); danach wird auf den Neustart gewartet und das Ergebnis quittiert.</p>
-    <div class="row"><button class="primary" id="btn-save-settings">Speichern</button><span class="muted" id="save-msg"></span></div>
+    <div class="row">
+      <select id="set-lang"><option value="de">Deutsch</option><option value="en">English</option></select>
+      <button class="primary" id="btn-set-lang" data-i18n="set.lang.save">Sprache speichern</button>
+    </div>
+  </div>
+  <h2 data-i18n="set.save.title">Einstellungen speichern</h2>
+  <div class="card">
+    <p class="muted" data-i18n="set.save.hint">Uebernimmt alle oben eingetragenen Werte mit einem Klick. Ob ein Agent-Neustart noetig ist, wird automatisch erkannt (Endpoint oder Token geaendert); danach wird auf den Neustart gewartet und das Ergebnis quittiert.</p>
+    <div class="row"><button class="primary" id="btn-save-settings" data-i18n="set.save.btn">Speichern</button><span class="muted" id="save-msg"></span></div>
   </div>
 </section>
 
 <section class="page" id="page-verlauf">
-  <h2>Verlauf <span class="muted">(zuletzt ausgefuehrte Jobs und Dateiuebertragungen, neueste zuerst)</span></h2>
-  <div class="row"><button id="btn-hist-refresh">Aktualisieren</button></div>
-  <table id="htab" class="rwd"><thead><tr><th>Ende (lokal)</th><th>Start</th><th>Dauer</th><th>Typ</th><th>Submitter</th><th>Befehl/Pfad</th><th>rc</th><th></th></tr></thead><tbody></tbody></table>
+  <h2><span data-i18n="hist.title">Verlauf</span> <span class="muted" data-i18n="hist.sub">(zuletzt ausgefuehrte Jobs und Dateiuebertragungen, neueste zuerst)</span></h2>
+  <div class="row"><button id="btn-hist-refresh" data-i18n="hist.refresh">Aktualisieren</button></div>
+  <table id="htab" class="rwd"><thead><tr><th data-i18n="th.end">Ende (lokal)</th><th data-i18n="th.start">Start</th><th data-i18n="th.dur">Dauer</th><th data-i18n="th.type">Typ</th><th data-i18n="th.submitter">Submitter</th><th data-i18n="th.cmd">Befehl/Pfad</th><th data-i18n="th.rc">rc</th><th></th></tr></thead><tbody></tbody></table>
 </section>
 
 <section class="page" id="page-terminal">
-  <h2>Terminal <span class="muted">(ttyd, Port 7681 - nur Host-Zugriff via libvirt-NAT ohne DNAT)</span></h2>
+  <h2><span data-i18n="term.title">Terminal</span> <span class="muted" data-i18n="term.sub">(ttyd, Port 7681 - nur Host-Zugriff via libvirt-NAT ohne DNAT)</span></h2>
   <div class="card">
-    <p class="muted">Web-Terminal der VM (ttyd-worker.service, Login worker). ttyd lauscht nur auf 127.0.0.1:7681 in der VM und ist ausschliesslich ueber diesen authentifizierten vmadmin-Proxy (/terminal/) erreichbar; die vmadmin-Anmeldung schuetzt ihn (keine zweite Passwortabfrage).</p>
+    <p class="muted" data-i18n="term.hint">Web-Terminal der VM (ttyd-worker.service, Login worker). ttyd lauscht nur auf 127.0.0.1:7681 in der VM und ist ausschliesslich ueber diesen authentifizierten vmadmin-Proxy (/terminal/) erreichbar; die vmadmin-Anmeldung schuetzt ihn (keine zweite Passwortabfrage).</p>
     <iframe id="ttyd-frame" style="width:100%;height:60vh;border:1px solid #333;border-radius:6px;background:#000" title="ttyd Terminal"></iframe>
-    <div class="row"><button id="btn-ttyd-reload">Terminal neu laden</button><span class="muted">laedt das ttyd-Terminal neu (z.B. wenn es nach einem ttyd-Neustart leer bleibt)</span></div>
+    <div class="row"><button id="btn-ttyd-reload" data-i18n="term.reload">Terminal neu laden</button><span class="muted" data-i18n="term.reload.hint">laedt das ttyd-Terminal neu (z.B. wenn es nach einem ttyd-Neustart leer bleibt)</span></div>
   </div>
 </section>
 
 <section class="page" id="page-dienste">
-  <h2>Dienste steuern</h2>
+  <h2 data-i18n="srv.title">Dienste steuern</h2>
   <div class="card">
     <div class="row">
-      <button id="btn-restart-agent">agent-sandbox-agent neu starten</button>
-      <button id="btn-restart-ttyd">ttyd-worker neu starten</button>
-      <span class="muted">läuft je als User worker</span>
+      <button id="btn-restart-agent" data-i18n="srv.restart.agent">agent-sandbox-agent neu starten</button>
+      <button id="btn-restart-ttyd" data-i18n="srv.restart.ttyd">ttyd-worker neu starten</button>
+      <span class="muted" data-i18n="srv.user">läuft je als User worker</span>
     </div>
   </div>
-  <h2>systemd-Units <span class="muted">(alle Services des Workers)</span></h2>
+  <h2><span data-i18n="srv.units.title">systemd-Units</span> <span class="muted" data-i18n="srv.units.sub">(alle Services des Workers)</span></h2>
   <div class="card">
-    <div class="row"><button id="btn-units-refresh">Aktualisieren</button><span class="muted">start / restart / stop je Unit (sudo -n)</span></div>
-    <table id="utab" class="rwd"><thead><tr><th>Unit</th><th>Load</th><th>Active</th><th>Sub</th><th>Aktionen</th></tr></thead><tbody></tbody></table>
+    <div class="row"><button id="btn-units-refresh" data-i18n="srv.units.refresh">Aktualisieren</button><span class="muted" data-i18n="srv.units.hint">start / restart / stop je Unit (sudo -n)</span></div>
+    <table id="utab" class="rwd"><thead><tr><th data-i18n="th.unit">Unit</th><th data-i18n="th.load">Load</th><th data-i18n="th.active">Active</th><th data-i18n="th.sub">Sub</th><th data-i18n="th.actions">Aktionen</th></tr></thead><tbody></tbody></table>
   </div>
-  <h2>Agent-Journal <span class="muted">(letzte 30 Zeilen)</span></h2>
+  <h2><span data-i18n="srv.journal.title">Agent-Journal</span> <span class="muted" data-i18n="srv.journal.sub">(letzte 30 Zeilen)</span></h2>
   <div class="card">
-    <pre id="journal">Lade ...</pre>
-    <div class="row"><button id="btn-journal">Aktualisieren</button></div>
+    <pre id="journal" data-i18n="srv.journal.loading">Lade ...</pre>
+    <div class="row"><button id="btn-journal" data-i18n="srv.units.refresh">Aktualisieren</button></div>
   </div>
 </section>
 
@@ -549,42 +558,77 @@ label.field input{width:100%}
 <dialog id="dlg-hist">
   <h3 id="dlg-hist-title">Eintrag</h3>
   <p class="muted" id="dlg-hist-meta"></p>
-  <h4 style="margin:.4rem 0 .2rem">Befehl</h4>
+  <h4 style="margin:.4rem 0 .2rem" data-i18n="dlg.hist.cmd">Befehl</h4>
   <pre id="dlg-hist-cmd" class="mono" style="max-height:20vh;overflow-y:auto;white-space:pre-wrap"></pre>
-  <h4 style="margin:.4rem 0 .2rem">Ausgabe</h4>
+  <h4 style="margin:.4rem 0 .2rem" data-i18n="dlg.hist.body">Ausgabe</h4>
   <pre id="dlg-hist-body" class="mono" style="max-height:40vh;overflow-y:auto;white-space:pre-wrap"></pre>
   <div class="dlgrow">
-    <button class="primary" id="dlg-hist-close">Schliessen</button>
+    <button class="primary" id="dlg-hist-close" data-i18n="dlg.close">Schliessen</button>
   </div>
 </dialog>
 
 <dialog id="dlg-confirm">
-  <h3 id="dlg-confirm-title">Sicher?</h3>
+  <h3 id="dlg-confirm-title" data-i18n="dlg.confirm.title">Sicher?</h3>
   <p id="dlg-confirm-text"></p>
   <div class="dlgrow">
-    <button id="dlg-confirm-no">Abbrechen</button>
-    <button class="primary" id="dlg-confirm-yes">Ja</button>
+    <button id="dlg-confirm-no" data-i18n="dlg.confirm.no">Abbrechen</button>
+    <button class="primary" id="dlg-confirm-yes" data-i18n="dlg.confirm.yes">Ja</button>
   </div>
 </dialog>
 
 <dialog id="dlg-wait">
-  <h3>Bitte warten</h3>
+  <h3 data-i18n="wait.title">Bitte warten</h3>
   <p class="muted" id="dlg-wait-msg"></p>
 </dialog>
 
 <dialog id="dlg-result">
-  <h3>Ergebnis</h3>
+  <h3 data-i18n="dlg.result.title">Ergebnis</h3>
   <pre class="mono" id="dlg-result-msg" style="white-space:pre-wrap;max-height:40vh;overflow-y:auto"></pre>
-  <div class="dlgrow"><button class="primary" id="dlg-result-ok">OK</button></div>
+  <div class="dlgrow"><button class="primary" id="dlg-result-ok" data-i18n="dlg.result.ok">OK</button></div>
 </dialog>
 
-<div class="toast" id="toast"><span id="toast-msg"></span><button id="toast-copy" type="button" style="display:none">kopieren</button></div>
+<div class="toast" id="toast"><span id="toast-msg"></span><button id="toast-copy" type="button" style="display:none" data-i18n="dlg.copy">kopieren</button></div>
 
 <script nonce="__NONCE__">
 "use strict";
 var PW = sessionStorage.getItem("vmadminpw") || "";
 var statusTimer = null;
 var CUR_EP = "";  // aktuelles Relay-Endpoint aus /admin/api/state (Restart-Erkennung)
+
+/* ---------- i18n (62nd round): flat JSON key->string per language in worker/lang/<lang>.json ---------- */
+var LANG = "de";
+var DICT = {};
+try{ LANG = localStorage.getItem("vmadmin-lang") || "de"; }catch(e){}
+function t(k, vars){
+  var s = (DICT && DICT[k]) || k;
+  if (vars){ for (var v in vars){ s = s.split("{" + v + "}").join(String(vars[v])); } }
+  return s;
+}
+async function loadLang(lang){
+  // no-store: Sprachdatei immer frisch (kein Strg+F5 noetig); ohne Auth, Datei enthaelt nur UI-Texte
+  try{
+    var r = await fetch("/admin/lang/" + lang + ".json", {cache: "no-store"});
+    if (r.ok){ DICT = await r.json(); LANG = lang; }
+  }catch(e){}
+  applyLang();
+}
+function applyLang(){
+  document.documentElement.lang = LANG;
+  document.title = t("app.title");
+  document.querySelectorAll("[data-i18n]").forEach(function(el){ el.textContent = t(el.getAttribute("data-i18n")); });
+  document.querySelectorAll("[data-i18n-ph]").forEach(function(el){ el.placeholder = t(el.getAttribute("data-i18n-ph")); });
+  var gs = document.getElementById("st-graph-sample"); if (gs){ gs.textContent = "(" + t("st.graph.sample", {s: 5}) + ")"; }
+  var gi = document.getElementById("st-graph-io-unit"); if (gi){ gi.textContent = "(" + t("st.graph.io.unit") + ")"; }
+  var sel = document.getElementById("set-lang"); if (sel){ sel.value = LANG; }
+}
+function retranslate(){
+  // Sprachwechsel ohne Reload: statische Texte + aktive Seite neu rendern
+  applyLang();
+  var p = pageFromHash();
+  if (p === "status"){ refreshStatus(); }
+  else if (p === "dienste"){ refreshJournal(); refreshUnits(); }
+  else if (p === "verlauf"){ refreshHistory(); }
+}
 function autoSecs(){
   // Auto-Refresh-Intervall der Status-Seite: numeric updown, geclampt auf 1-30 s, in localStorage gehalten
   var v = parseInt(document.getElementById("auto-int").value, 10);
@@ -600,10 +644,10 @@ async function api(path, opts){
   opts = opts || {};
   opts.headers = hdr(opts.headers);
   var r = await fetch(path, opts);
-  if (r.status === 401){ showLogin("Login fehlgeschlagen"); throw new Error("401"); }
-  if (r.status === 429){ showLogin("Gesperrt: zu viele Fehlversuche (Retry-After " + r.headers.get("Retry-After") + " s)"); throw new Error("429"); }
-  if (r.status === 503){ toast("Verwaltung deaktiviert (kein Admin-Passwort gesetzt)", 30000, "err"); throw new Error("503"); }
-  if (!r.ok){ var t = await r.text(); toast("Fehler " + r.status + ": " + t.slice(0, 1000), 30000, "err"); throw new Error(String(r.status)); }
+  if (r.status === 401){ showLogin(t("login.fail")); throw new Error("401"); }
+  if (r.status === 429){ showLogin(t("login.locked", {s: r.headers.get("Retry-After")})); throw new Error("429"); }
+  if (r.status === 503){ toast(t("toast.adminoff"), 30000, "err"); throw new Error("503"); }
+  if (!r.ok){ var t2 = await r.text(); toast(t("toast.error", {code: r.status, text: t2.slice(0, 1000)}), 30000, "err"); throw new Error(String(r.status)); }
   return r.json();
 }
 function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
@@ -622,13 +666,13 @@ async function copyToast(){
   // deshalb Fallback textarea + execCommand('copy') im Click-Handler (Quellen 212-213)
   var t = document.getElementById("toast-msg").textContent;
   try {
-    if (navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(t); toast("kopiert", 1500); return; }
+    if (navigator.clipboard && window.isSecureContext){ await navigator.clipboard.writeText(t); toast(window.t("toast.copied"), 1500); return; }
   } catch (e) {}
   var ta = document.createElement("textarea");
   ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
   document.body.appendChild(ta); ta.focus(); ta.select();
-  try { document.execCommand("copy"); toast("kopiert", 1500); }
-  catch (e) { toast("Kopieren nicht moeglich - bitte Text markieren", 4000, "err"); }
+  try { document.execCommand("copy"); toast(t("toast.copied"), 1500); }
+  catch (e) { toast(t("toast.copyfail"), 4000, "err"); }
   document.body.removeChild(ta);
 }
 document.getElementById("toast-copy").addEventListener("click", copyToast);
@@ -641,9 +685,9 @@ function fmtBytes(n){
 function fmtDur(s){
   if (s === null || s === undefined){ return "-"; }
   s = Number(s);
-  if (s < 60){ return s.toFixed(1) + " s"; }
-  if (s < 3600){ return Math.floor(s / 60) + " min " + Math.round(s % 60) + " s"; }
-  return Math.floor(s / 3600) + " h " + Math.round((s % 3600) / 60) + " min";
+  if (s < 60){ return t("fmt.dur.s", {s: s.toFixed(1)}); }
+  if (s < 3600){ return t("fmt.dur.m", {m: Math.floor(s / 60), s: Math.round(s % 60)}); }
+  return t("fmt.dur.h", {h: Math.floor(s / 3600), m: Math.round((s % 3600) / 60)});
 }
 async function drawMetrics(){
   // 51st round: CPU/RAM-Verlauf letzte 2 h als Liniengraph (canvas, kein Lib)
@@ -665,10 +709,10 @@ async function drawMetrics(){
     ctx.fillText(lab, 4, y - 2);          // Skala links
     ctx.fillText(lab, W - 26, y - 2);      // Skala rechts (54. Runde)
   }
-  if (!samples.length){ ctx.fillStyle = "#888"; ctx.fillText("noch keine Samples", 40, 20); return; }
+  if (!samples.length){ ctx.fillStyle = "#888"; ctx.fillText(t("st.graph.empty"), 40, 20); return; }
   window.__metricsSamples = samples;
   bindGraphHover("metrics-graph", function(sp){
-    return "Zeit: " + new Date(sp.ts * 1000).toLocaleTimeString() + " | CPU " + sp.cpu_pct + " % | RAM " + sp.mem_pct + " %";
+    return t("st.hover", {ts: new Date(sp.ts * 1000).toLocaleTimeString(), cpu: sp.cpu_pct, mem: sp.mem_pct});
   });
   function line(key, color){
     ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
@@ -686,13 +730,13 @@ async function drawMetrics(){
   ctx.fillStyle = "#2ecc71"; ctx.fillText("RAM %", 50, 14);
   var last = samples[samples.length - 1] || {};
   var el = document.getElementById("st-cpu");
-  if (el){ el.textContent = "CPU: " + (last.cpu_pct !== undefined ? last.cpu_pct : "?") + " % (aktueller Sample)"; }
+  if (el){ el.textContent = t("st.cpu", {pct: (last.cpu_pct !== undefined ? last.cpu_pct : "?")}); }
   // 54th round: Durchschnittswerte letzte 2 h unter dem Graphen
   var avgEl = document.getElementById("st-avg");
   if (avgEl && samples.length){
     var sc = 0, sm = 0;
     samples.forEach(function(sp){ sc += Number(sp.cpu_pct) || 0; sm += Number(sp.mem_pct) || 0; });
-    avgEl.textContent = "Ø letzte 2 h (" + samples.length + " Samples): CPU " + (sc / samples.length).toFixed(1) + " % | RAM " + (sm / samples.length).toFixed(1) + " %";
+    avgEl.textContent = t("st.avg", {n: samples.length, cpu: (sc / samples.length).toFixed(1), mem: (sm / samples.length).toFixed(1)});
   }
   drawIoNetGraph(samples);  // 52nd round: IO + Netzwerk als eigene Grafik
 }
@@ -737,7 +781,7 @@ function drawIoNetGraph(samples){
   }
   window.__ioSamples = samples;
   bindGraphHover("metrics-graph-io", function(sp){
-    return "Zeit: " + new Date(sp.ts * 1000).toLocaleTimeString() + " | IO read " + fmtBytes(sp.io_read_Bps || 0) + "/s, write " + fmtBytes(sp.io_write_Bps || 0) + "/s | Netz rx " + fmtBytes(sp.net_rx_Bps || 0) + "/s, tx " + fmtBytes(sp.net_tx_Bps || 0) + "/s";
+    return t("st.hover.io", {ts: new Date(sp.ts * 1000).toLocaleTimeString(), r: fmtBytes(sp.io_read_Bps || 0), w: fmtBytes(sp.io_write_Bps || 0), rx: fmtBytes(sp.net_rx_Bps || 0), tx: fmtBytes(sp.net_tx_Bps || 0)});
   });
   keys.forEach(function(k, ki){
     ctx.strokeStyle = k[1]; ctx.lineWidth = 2; ctx.beginPath();
@@ -751,14 +795,14 @@ function drawIoNetGraph(samples){
   });
   var last = samples[samples.length - 1] || {};
   var el = document.getElementById("st-io");
-  if (el){ el.textContent = "IO read " + fmtBytes(last.io_read_Bps || 0) + "/s, write " + fmtBytes(last.io_write_Bps || 0) + "/s | Netz rx " + fmtBytes(last.net_rx_Bps || 0) + "/s, tx " + fmtBytes(last.net_tx_Bps || 0) + "/s"; }
+  if (el){ el.textContent = t("st.io", {r: fmtBytes(last.io_read_Bps || 0), w: fmtBytes(last.io_write_Bps || 0), rx: fmtBytes(last.net_rx_Bps || 0), tx: fmtBytes(last.net_tx_Bps || 0)}); }
   // 54th round: Durchschnitte letzte 2 h
   var avgEl = document.getElementById("st-avg-io");
   if (avgEl && samples.length){
     var a = {io_read_Bps: 0, io_write_Bps: 0, net_rx_Bps: 0, net_tx_Bps: 0};
     samples.forEach(function(sp){ Object.keys(a).forEach(function(k){ a[k] += Number(sp[k]) || 0; }); });
     var n = samples.length;
-    avgEl.textContent = "Ø letzte 2 h (" + n + " Samples): IO read " + fmtBytes(a.io_read_Bps / n) + "/s, write " + fmtBytes(a.io_write_Bps / n) + "/s | Netz rx " + fmtBytes(a.net_rx_Bps / n) + "/s, tx " + fmtBytes(a.net_tx_Bps / n) + "/s";
+    avgEl.textContent = t("st.avg.io", {n: n, r: fmtBytes(a.io_read_Bps / n), w: fmtBytes(a.io_write_Bps / n), rx: fmtBytes(a.net_rx_Bps / n), tx: fmtBytes(a.net_tx_Bps / n)});
   }
 }
 function fmtTs(ts){
@@ -769,7 +813,7 @@ function fmtTs(ts){
 }
 function fmtUptime(s){
   var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-  return (d ? d + " d " : "") + h + " h " + m + " min";
+  return d ? t("fmt.uptime", {d: d, h: h, m: m}) : t("fmt.uptime.short", {h: h, m: m});
 }
 var dlgConfirm = document.getElementById("dlg-confirm");
 function showConfirm(title, text){
@@ -822,7 +866,7 @@ async function tryLogin(pw, fromSession){
                 body: JSON.stringify({password: pw})});  // sets the session cookie for the /terminal iframe
     sessionStorage.setItem("vmadminpw", PW);
     document.getElementById("nav").style.display = "";
-    document.getElementById("mode").textContent = "angemeldet (admin) · v" + (d.version || "?");
+    document.getElementById("mode").textContent = t("mode", {version: (d.version || "?")});
     showPage(pageFromHash());
     return true;
   } catch (e){
@@ -843,38 +887,38 @@ function logout(){
 async function refreshStatus(){
   var d;
   try { d = await api("/admin/api/state"); } catch (e){ return; }
-  document.getElementById("mode").textContent = "angemeldet (admin) · v" + (d.version || "?");
+  document.getElementById("mode").textContent = t("mode", {version: (d.version || "?")});
   CUR_EP = d.endpoint || "";
-  document.getElementById("ep-cur").textContent = "aktuelles Endpoint: " + (CUR_EP || "-");
+  document.getElementById("ep-cur").textContent = t("set.ep.cur", {ep: CUR_EP || "-"});
   document.getElementById("st-host").textContent = d.hostname;
   document.getElementById("st-uptime").textContent = fmtUptime(d.uptime_s);
   document.getElementById("st-load").textContent = (d.load || []).join(" / ") || "-";
   document.getElementById("st-kernel").textContent = d.kernel;
   var ramPct = d.ram_total ? Math.min(100, Math.round((d.ram_total - d.ram_avail) * 100 / d.ram_total)) : 0;
-  document.getElementById("st-ram").textContent = "RAM: " + fmtBytes(d.ram_total - d.ram_avail) + " von " + fmtBytes(d.ram_total) + " belegt (" + ramPct + " %)";
+  document.getElementById("st-ram").textContent = t("st.ram", {used: fmtBytes(d.ram_total - d.ram_avail), total: fmtBytes(d.ram_total), pct: ramPct});
   // 51st round: Relay-Verbindung (Endpoint + LED: gruen wenn Agent aktiv + letzter Kontakt frisch)
-  document.getElementById("st-endpoint").textContent = d.endpoint || "(Platzhalter)";
+  document.getElementById("st-endpoint").textContent = d.endpoint || "(" + t("st.placeholder") + ")";
   var led = document.getElementById("relay-led");
   var age = d.agent_last_ok_age_s;
   var ok = d.agent === "active" && (!d.endpoint || d.endpoint.indexOf("<") === -1) && (age === null || age === undefined || age < 660);
   led.style.background = ok ? "#2ecc71" : "#e74c3c";
   document.getElementById("st-relay").textContent = ok
-    ? "verbunden" + (age !== null && age !== undefined ? " (letzter Kontakt vor " + Math.round(age) + " s)" : "")
-    : "KEINE Verbindung (Agent: " + d.agent + (age !== null && age !== undefined ? ", letzter Kontakt vor " + Math.round(age) + " s" : ", nie erreicht") + ")";
+    ? (age !== null && age !== undefined ? t("st.relay.ok.age", {s: Math.round(age)}) : t("st.relay.ok"))
+    : t("st.relay.fail", {agent: d.agent, age: age !== null && age !== undefined ? t("st.relay.age", {s: Math.round(age)}) : t("st.relay.never")});
   drawMetrics();  // Graph (holt /admin/api/metrics selbst)
   var cpuLast = null;
   var diskPct = d.disk_total ? Math.min(100, Math.round(d.disk_used * 100 / d.disk_total)) : 0;
   document.getElementById("st-diskbar").style.width = diskPct + "%";
-  document.getElementById("st-disk").textContent = fmtBytes(d.disk_used) + " von " + fmtBytes(d.disk_total) + " belegt (" + diskPct + " %)";
+  document.getElementById("st-disk").textContent = t("st.disk", {used: fmtBytes(d.disk_used), total: fmtBytes(d.disk_total), pct: diskPct});
   document.getElementById("st-agent").textContent = d.agent;
   document.getElementById("st-ttyd").textContent = d.ttyd;
   document.getElementById("token-mask").textContent = d.token_mask
-    ? "aktuelles Token: " + d.token_mask.laenge + " Zeichen, endet auf ..." + d.token_mask.ende
-    : "aktuelles Token: keins gesetzt";
+    ? t("set.tok.cur", {n: d.token_mask.laenge, end: d.token_mask.ende})
+    : t("set.tok.cur.none");
   document.getElementById("ep-cur").textContent = d.endpoint
-    ? "aktuelles Endpoint: " + d.endpoint
-    : "aktuelles Endpoint: keins gesetzt (Platzhalter aus der cloud-init-Konfiguration)";
-  document.getElementById("status-ts").textContent = "Stand " + new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
+    ? t("set.ep.cur", {ep: d.endpoint})
+    : t("set.ep.cur.none");
+  document.getElementById("status-ts").textContent = t("status.ts", {ts: new Date().toISOString().replace("T", " ").slice(0, 19)});
 }
 async function saveSettings(){
   // ein Speichern-Button fuer alle Karten; Agent-Restart wird selbst erkannt
@@ -886,10 +930,10 @@ async function saveSettings(){
   var tokChanged = tok !== "";
   var pwChanged = newpw !== "";
   var msg = document.getElementById("save-msg");
-  if (!epChanged && !tokChanged && !pwChanged){ msg.textContent = "keine Aenderung"; return; }
-  if (pwChanged && oldpw === ""){ toast("altes Passwort fehlt", 30000, "err"); return; }
+  if (!epChanged && !tokChanged && !pwChanged){ msg.textContent = t("set.save.none"); return; }
+  if (pwChanged && oldpw === ""){ toast(t("set.save.oldpw"), 30000, "err"); return; }
   var warnings = [];
-  msg.textContent = "speichere ...";
+  msg.textContent = t("set.save.saving");
   try {
     if (epChanged){
       var r1 = await api("/admin/api/endpoint", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({endpoint: ep}) });
@@ -914,14 +958,14 @@ async function saveSettings(){
   if (restartNeeded){
     await waitAgentRestart(warnings);
   } else {
-    toast("Gespeichert (kein Agent-Neustart nötig)" + (warnings.length ? " - WARNUNG: " + warnings.join(" | ") : ""));
+    toast(t("set.save.ok") + (warnings.length ? " - " + t("set.save.warn", {w: warnings.join(" | ")}) : ""));
   }
   refreshStatus();
 }
 async function waitAgentRestart(warnings){
   // Dialog: auf agent=active warten (max 30 s), dann Ergebnis quittieren (OK)
   var dlg = document.getElementById("dlg-wait");
-  document.getElementById("dlg-wait-msg").textContent = "Agent wird neu gestartet - warte auf Status 'active' (max 30 s) ...";
+  document.getElementById("dlg-wait-msg").textContent = t("wait.msg");
   dlg.showModal();
   var active = false, waited = 0;
   while (waited < 30){
@@ -933,22 +977,22 @@ async function waitAgentRestart(warnings){
     } catch (e) {}
   }
   dlg.close();
-  var msg = (active ? "Agent ist wieder aktiv (nach " + waited + " s)." : "Agent meldet nach 30 s noch nicht 'active' - bitte Status/Journal pruefen.")
-            + (warnings.length ? "\nWARNUNG: " + warnings.join("\n") : "");
+  var msg = (active ? t("wait.ok", {s: waited}) : t("wait.fail"))
+            + (warnings.length ? "\n" + t("set.save.warn", {w: warnings.join("\n")}) : "");
   document.getElementById("dlg-result-msg").textContent = msg;
   document.getElementById("dlg-result").showModal();
 }
 async function restartService(unit){
-  var ok = await showConfirm("Neustart", unit + " neu starten?");
+  var ok = await showConfirm(t("confirm.restart"), t("confirm.restart.text", {unit: unit}));
   if (!ok){ return; }
   await api("/admin/api/service", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({unit: unit}) });
-  toast(unit + " neu gestartet");
+  toast(t("toast.restarted", {unit: unit}));
   refreshStatus();
 }
 async function refreshJournal(){
   var d;
   try { d = await api("/admin/api/journal"); } catch (e){ return; }
-  document.getElementById("journal").textContent = d.log || "(leer)";
+  document.getElementById("journal").textContent = d.log || "(" + t("srv.journal.empty") + ")";
 }
 async function refreshHistory(){
   var d;
@@ -960,20 +1004,21 @@ async function refreshHistory(){
     var isFile = en.type === "file";
     var label = isFile ? (en.dir === "in" ? "FETCH " : "SEND ") + (en.path || "") : (en.cmd || "");
     if (label.length > 80){ label = label.slice(0, 80) + "..."; }
-    tr.innerHTML = "<td>" + fmtTs(en.ts) + "</td><td>" + fmtTs(en.start_ts) + "</td><td>" + fmtDur(en.duration_s) + "</td><td>" + (isFile ? "Datei " + (en.dir === "in" ? "ein" : "aus") : "Job") + "</td><td>" + esc(en.submitter || "?") + "</td><td class='mono'>" + esc(label) + "</td><td>" + (en.rc === null || en.rc === undefined ? "-" : en.rc) + "</td>";
+    tr.innerHTML = "<td>" + fmtTs(en.ts) + "</td><td>" + fmtTs(en.start_ts) + "</td><td>" + fmtDur(en.duration_s) + "</td><td>" + (isFile ? t(en.dir === "in" ? "hist.type.file.in" : "hist.type.file.out") : t("hist.type.job")) + "</td><td>" + esc(en.submitter || "?") + "</td><td class='mono'>" + esc(label) + "</td><td>" + (en.rc === null || en.rc === undefined ? "-" : en.rc) + "</td>";
     var td = document.createElement("td");
-    var b = document.createElement("button"); b.textContent = "Voll";
+    var b = document.createElement("button"); b.textContent = t("hist.full");
     b.addEventListener("click", function(){ showHist(en); });
     td.appendChild(b); tr.appendChild(td);
     tb.appendChild(tr);
   });
 }
 function showHist(en){
-  document.getElementById("dlg-hist-title").textContent = (en.type === "file" ? "Dateiuebertragung " : "Job ") + (en.id || "");
-  document.getElementById("dlg-hist-meta").textContent = "Submitter: " + (en.submitter || "?") + " | rc: " + (en.rc === null || en.rc === undefined ? "-" : en.rc) + " | Start: " + fmtTs(en.start_ts) + " | Dauer: " + fmtDur(en.duration_s) + (en.out_bytes !== undefined ? " | out: " + en.out_bytes + " B" : "") + (en.path ? " | Pfad: " + en.path : "");
+  document.getElementById("dlg-hist-title").textContent = (en.type === "file" ? t("dlg.hist.title.file") : t("dlg.hist.title.job")) + (en.id || "");
+  document.getElementById("dlg-hist-meta").textContent = t("dlg.hist.meta", {sub: (en.submitter || "?"), rc: (en.rc === null || en.rc === undefined ? "-" : en.rc), start: fmtTs(en.start_ts), dur: fmtDur(en.duration_s),
+    out: en.out_bytes !== undefined ? t("dlg.hist.out", {n: en.out_bytes}) : "", path: en.path ? t("dlg.hist.path", {path: en.path}) : ""});
   // 54th round: Detailansicht - voller Befehl UND Ausgabe je in eigenem pre-Element
-  document.getElementById("dlg-hist-cmd").textContent = en.cmd || en.path || "(kein Befehl)";
-  document.getElementById("dlg-hist-body").textContent = (en.output !== undefined && en.output !== null && en.output !== "" ? en.output : "(kein Output)");
+  document.getElementById("dlg-hist-cmd").textContent = en.cmd || en.path || "(" + t("dlg.hist.nocmd") + ")";
+  document.getElementById("dlg-hist-body").textContent = (en.output !== undefined && en.output !== null && en.output !== "" ? en.output : "(" + t("dlg.hist.noout") + ")");
   document.getElementById("dlg-hist").showModal();
 }
 document.getElementById("dlg-hist-close").addEventListener("click", function(){ document.getElementById("dlg-hist").close(); });
@@ -986,7 +1031,7 @@ function loadTerminal(){
   api("/admin/api/state").then(function(d){
     if (d.ttyd === "active"){ f.dataset.loaded = "1"; f.src = "/terminal/"; }
     else {
-      f.srcdoc = "<p style='color:#aaa;padding:1rem'>ttyd startet noch - bitte warten ...</p>";
+      f.srcdoc = "<p style='color:#aaa;padding:1rem'>" + t("term.wait") + "</p>";
       if (!ttydTimer){
         ttydTimer = setInterval(function(){
           api("/admin/api/state").then(function(d2){
@@ -1038,18 +1083,26 @@ document.getElementById("auto-int").addEventListener("change", function(){
   if (s){ var v = parseInt(s, 10); if (!isNaN(v)){ document.getElementById("auto-int").value = Math.min(30, Math.max(1, v)); } }
 })();
 document.getElementById("btn-save-settings").addEventListener("click", saveSettings);
+document.getElementById("btn-set-lang").addEventListener("click", async function(){
+  // Sprachwahl: sofort wirksam ohne Reload (localStorage + frische Sprachdatei + Neu-Rendern der aktiven Seite)
+  var lang = document.getElementById("set-lang").value;
+  try{ localStorage.setItem("vmadmin-lang", lang); }catch(e){}
+  await loadLang(lang);
+  retranslate();
+  toast(t("set.lang.saved"));
+});
 document.getElementById("dlg-result-ok").addEventListener("click", function(){ document.getElementById("dlg-result").close(); });
 async function vmUpdate(){
   // Update komplett in der VM via vm-bootstrap (POST /admin/api/update ruft die Binary auf); nur anstossen
-  var ok = await showConfirm("Update starten", "Worker-Dateien aus dem Repo laden, installieren und agent + vm-admin neu starten?");
+  var ok = await showConfirm(t("confirm.update"), t("confirm.update.text"));
   if (!ok){ return; }
   var msg = document.getElementById("vm-update-msg");
-  msg.textContent = "starte ...";
+  msg.textContent = t("update.starting");
   try {
     var r = await api("/admin/api/update", { method: "POST", headers: {"Content-Type": "application/json"}, body: "{}" });
-    msg.textContent = r.ok ? ("ok: " + (r.detail || "") + " - vm-admin startet in 2 s neu, Seite lädt gleich neu ...") : ("fehlgeschlagen: " + (r.detail || ""));
+    msg.textContent = r.ok ? t("update.ok", {detail: (r.detail || "")}) : t("update.fail", {detail: (r.detail || "")});
     if (r.ok){ setTimeout(function(){ location.reload(); }, 6000); }
-  } catch (e) { msg.textContent = "Fehler: " + e; }
+  } catch (e) { msg.textContent = t("update.error", {e: e}); }
 }
 document.getElementById("btn-vm-update").addEventListener("click", vmUpdate);
 async function refreshUnits(){
@@ -1074,12 +1127,12 @@ async function refreshUnits(){
   });
 }
 async function unitAction(unit, action){
-  var warn = (unit === "vm-admin.service" && action === "restart") ? " - ACHTUNG: diese UI startet dann neu!" : "";
-  var ok = await showConfirm(action + " " + unit, "systemctl " + action + " " + unit + "?" + warn);
+  var warn = (unit === "vm-admin.service" && action === "restart") ? t("confirm.unit.warn") : "";
+  var ok = await showConfirm(t("confirm.unit", {action: action, unit: unit}), t("confirm.unit.text", {action: action, unit: unit}) + warn);
   if (!ok){ return; }
   try {
     var r = await api("/admin/api/service", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({unit: unit, action: action}) });
-    toast(r.ok ? (unit + ": " + action + " ok") : ("Fehler: " + (r.detail || "")), r.ok ? 5000 : 30000, r.ok ? "" : "err");
+    toast(r.ok ? t("toast.unit.ok", {unit: unit, action: action}) : t("toast.unit.fail", {detail: (r.detail || "")}), r.ok ? 5000 : 30000, r.ok ? "" : "err");
   } catch (e) {}
   refreshUnits();
 }
@@ -1089,7 +1142,9 @@ document.getElementById("btn-restart-ttyd").addEventListener("click", function()
 document.getElementById("btn-journal").addEventListener("click", refreshJournal);
 document.querySelectorAll("nav button").forEach(function(b){ b.addEventListener("click", function(){ showPage(b.dataset.page); }); });
 window.addEventListener("hashchange", function(){ if (PW){ showPage(pageFromHash()); } });
-if (PW){ tryLogin(PW, true); } else { showLogin(""); }
+loadLang(LANG).then(function(){
+  if (PW){ tryLogin(PW, true); } else { showLogin(""); }
+});
 </script>
 </body>
 </html>
@@ -1214,6 +1269,18 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self):
+        if self.path.startswith("/admin/lang/") and self.path.endswith(".json"):
+            # 62nd round: Sprachdateien - nur statische UI-Texte (keine Secrets), ohne Auth (Login-Seite laedt sie auch); no-store gegen Caching
+            lang = self.path[len("/admin/lang/"):-len(".json")]
+            if re.fullmatch(r"[a-z]{2}", lang or ""):
+                try:
+                    with open(os.path.join(LANG_DIR, lang + ".json"), encoding="utf-8") as f:
+                        self._send(200, f.read(), "application/json", {"Cache-Control": "no-store"})
+                except OSError:
+                    self._send_json(404, {"error": "unbekannte Sprache"})
+            else:
+                self._send_json(404, {"error": "unbekannte Sprache"})
+            return
         if self.path == "/terminal" or self.path.startswith("/terminal/"):
             self._proxy_terminal()
             return

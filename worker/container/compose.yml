@@ -22,8 +22,9 @@ services:
       AGENT_SANDBOX_TOKEN: ${AGENT_SANDBOX_TOKEN:?set AGENT_SANDBOX_TOKEN}
     read_only: true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=64m
-      - /run/agent-sandbox:rw,noexec,nosuid,size=16m  # endpoint/token/history/metrics des Agenten
+      # uid/gid/mode: tmpfs-Root gehoert dem worker-User (sonst Permission denied im read-only Image)
+      - /tmp:rw,noexec,nosuid,size=64m,uid=10001,gid=10001,mode=0700
+      - /run/agent-sandbox:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700  # endpoint/token/history/metrics des Agenten
     cap_drop:
       - ALL
     security_opt:

@@ -19,7 +19,8 @@ COPY VERSION /opt/agent/VERSION
 RUN chown 10001:10001 /usr/local/bin/agent-sandbox-agent \
     && chmod 0700 /usr/local/bin/agent-sandbox-agent \
     && chmod 0755 /usr/local/bin/entrypoint.sh \
-    && mkdir -p /opt/agent && chown -R 10001:10001 /opt/agent
+    && mkdir -p /opt/agent /run/agent-sandbox \
+    && chown -R 10001:10001 /opt/agent /run/agent-sandbox
 USER 10001:10001
 # config lives in the writable tmpfs /run/agent-sandbox (see compose.yml); the version
 # file is read-only from /opt/agent (AGENT_SANDBOX_VERSION_FILE override, 62nd round)

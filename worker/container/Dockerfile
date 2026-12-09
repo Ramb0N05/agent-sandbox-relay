@@ -14,7 +14,11 @@ RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/bin/nologin w
 COPY files/agent-sandbox-agent /usr/local/bin/agent-sandbox-agent
 COPY container/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY VERSION /opt/agent/VERSION
-RUN chmod 0700 /usr/local/bin/agent-sandbox-agent /usr/local/bin/entrypoint.sh \
+# agent binary stays worker-owned 0700 (like the VM install); the entrypoint is
+# root-owned 0755 (no secrets in it) so the non-root user can exec it
+RUN chown 10001:10001 /usr/local/bin/agent-sandbox-agent \
+    && chmod 0700 /usr/local/bin/agent-sandbox-agent \
+    && chmod 0755 /usr/local/bin/entrypoint.sh \
     && mkdir -p /opt/agent && chown -R 10001:10001 /opt/agent
 USER 10001:10001
 # config lives in the writable tmpfs /run/agent-sandbox (see compose.yml); the version

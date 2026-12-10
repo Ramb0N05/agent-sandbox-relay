@@ -71,7 +71,8 @@ async def admin_page():
     nonce = secrets.token_urlsafe(16)
     html = html.replace("__NONCE__", nonce)
     return HTMLResponse(html, headers={
-        "Content-Security-Policy": "default-src 'none'; script-src 'nonce-%s'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'" % nonce,
+        # 63rd round: img-src 'self' data: - sonst blockiert default-src 'none' das data:-Favicon (FaviconLoader-Fehler)
+        "Content-Security-Policy": "default-src 'none'; script-src 'nonce-%s'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'" % nonce,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",

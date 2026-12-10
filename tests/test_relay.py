@@ -1111,7 +1111,7 @@ async def t36():
     r = await mcp_req("tools/list")
     tools = _json.loads(r.body)["result"]["tools"]
     names = {t["name"] for t in tools}
-    check(len(names) == 18 and "sandbox_reboot" in names and "sandbox_batch" in names, "MCP tools/list: 18 sandbox_-Tools (62.: +batch/wait/cancel/usage)")
+    check(len(names) == 19 and "sandbox_reboot" in names and "sandbox_batch" in names, "MCP tools/list: 19 sandbox_-Tools (63.: +sandbox_output)")
     check(all("inputSchema" in t and t["inputSchema"]["type"] == "object" for t in tools), "MCP tools/list: inputSchema JSON-Schema pro Tool")
     check(tools[0]["inputSchema"]["required"] == ["cmd"], "MCP sandbox_run: required cmd")
 
@@ -1495,7 +1495,7 @@ async def t41():
     am = "Bearer " + dm["token"]
     r = await M.mcp_post(Req("/mcp", headers={"authorization": am}, body=_json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()), am)
     names = {t["name"] for t in _json.loads(r.body)["result"]["tools"]}
-    check("sandbox_reboot" in names and len(names) == 18, "MCP tools/list: 18 Tools inkl. sandbox_reboot (62. Runde)")
+    check("sandbox_reboot" in names and len(names) == 19, "MCP tools/list: 19 Tools inkl. sandbox_reboot + sandbox_output (63. Runde)")
 
     # agent reboot op (live im Sandbox, ohne echten reboot auszufuehren: delay path nur Popen)
     w2 = None if not harness.W2OK else harness.W2DIR
@@ -1814,7 +1814,7 @@ async def t44():
 
     r = await mcp_req("tools/list")
     names = {t["name"] for t in _json.loads(r.body)["result"]["tools"]}
-    check(len(names) == 18 and {"sandbox_batch", "sandbox_wait", "sandbox_cancel", "sandbox_usage"} <= names,
+    check(len(names) == 19 and {"sandbox_batch", "sandbox_wait", "sandbox_cancel", "sandbox_usage", "sandbox_output"} <= names,
           "MCP tools/list: 18 Tools inkl. sandbox_batch/wait/cancel/usage (62. Runde)")
 
     # sandbox_batch (wait=false): zwei Jobs landen in der Queue des Workers
@@ -1881,6 +1881,75 @@ async def t45():
     check('id="set-lang"' in html and 'id="btn-set-lang"' in html and "relayadmin-lang" in html, "i18n: Sprachwahl in den Einstellungen (Select + localStorage)")
     check("loadLang(LANG)" in html and "retranslate()" in html and 'fetch("/admin/lang/" + lang + ".json"' in html, "i18n: sofortiges Anwenden ohne Reload")
     check("function t(k, vars)" in html, "i18n: t()-Helfer mit {var}-Interpolation")
+
+
+async def t46():
+    # 63rd round: Daemon-Jobs - JobSpec.daemon, GET /jobs/<id>/output (Offset-Polling),
+    # MCP sandbox_run(daemon=true) + sandbox_output; CSP img-src data: (Favicon); B: keine Regression
+    import json as _json
+    fresh()
+    config._overrides.clear()
+    dw = await A.admin_create(A.TokenCreate(role="worker", name="w63"), Req(), OK_CREDS)
+    ds = await A.admin_create(A.TokenCreate(role="submitter", name="s63", worker_id=dw["id"]), Req(), OK_CREDS)
+    dm = await A.admin_create(A.TokenCreate(role="submitter", name="m63", worker_id=dw["id"], type="mcp"), Req(), OK_CREDS)
+    aw, asx, am = "Bearer " + dw["token"], "Bearer " + ds["token"], "Bearer " + dm["token"]
+
+    # REST: Daemon-Job submitten -> Flag gespeichert + Payload an Worker enthaelt daemon
+    r = await J.submit(J.Job(cmd="sleep 60", daemon=True), Req("/jobs", headers={"authorization": asx}), asx, None)
+    jid = _json.loads(r.body)["id"]
+    check(store.jobs[jid]["daemon"] is True, "REST: daemon=true im Job gespeichert")
+    nj = await J.next_job(Req("/jobs/next", headers={"authorization": aw}), aw)
+    check(nj.get("daemon") is True, "next_job-Payload enthaelt daemon:true")
+    g = await J.get_job(jid, Req("/jobs/%s" % jid, headers={"authorization": asx}), asx)
+    check(g.get("daemon") is True and "out_bytes" in g, "GET /jobs/<id> zeigt daemon + out_bytes")
+
+    # Output-Polling: laufend -> Partial-Puffer ab Offset; more-Flag
+    store.jobs[jid].update(status="running", partial="line1\nline2\n")
+    o = await J.job_output(jid, 0, Req("/jobs/%s/output" % jid, headers={"authorization": asx}), asx)
+    check(o["output"] == "line1\nline2\n" and o["total_bytes"] == 12 and o["more"] is False and o["daemon"] is True and o["status"] == "running",
+          "GET /jobs/<id>/output: Partial-Chunk ab offset 0")
+    o = await J.job_output(jid, 6, Req("/jobs/%s/output?offset=6" % jid, headers={"authorization": asx}), asx)
+    check(o["output"] == "line2\n" and o["offset"] == 6, "GET /jobs/<id>/output: Chunk ab offset 6")
+    # fertig -> finaler Output (merged partial + result)
+    store.jobs[jid].update(status="done", output="line1\nline2\nline3\n", rc=0)
+    o = await J.job_output(jid, 12, Req("/jobs/%s/output?offset=12" % jid, headers={"authorization": asx}), asx)
+    check(o["output"] == "line3\n" and o["status"] == "done" and o["rc"] == 0, "GET /jobs/<id>/output: finaler Output nach done")
+    # fremder Job -> 403/404
+    ds2 = await A.admin_create(A.TokenCreate(role="submitter", name="s63b", worker_id=dw["id"]), Req(), OK_CREDS)
+    h = await h401(J.job_output, jid, 0, Req("/jobs/%s/output" % jid, headers={"authorization": "Bearer " + ds2["token"]}), "Bearer " + ds2["token"])
+    check(h is not None and h.status_code in (403, 404), "GET /jobs/<id>/output: fremder Job -> 403/404")
+
+    # Daemon-Job darf cancel-killbar sein (cancel_job -> killjob Control-Frame wie normal)
+    await J.cancel_own_job(jid, Req("/jobs/%s/cancel" % jid, headers={"authorization": asx}), asx) if store.jobs[jid]["status"] == "running" else None
+    store.jobs[jid]["status"] = "running"
+    await J.cancel_own_job(jid, Req("/jobs/%s/cancel" % jid, headers={"authorization": asx}), asx)
+    check(store.jobs[jid]["status"] == "cancelled" and store.ctrl.get(dw["id"], {}).get("op") == "killjob", "Daemon-Job cancel -> killjob Control-Frame")
+
+    # MCP: sandbox_run mit daemon=true -> sofortiges Result (nicht blockierend), daemon im View
+    def mcp_req(method, params=None, rid=1):
+        body = _json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}).encode()
+        return M.mcp_post(Req("/mcp", headers={"authorization": am}, body=body), am)
+    import relay.mcp as M
+    r = await mcp_req("tools/call", {"name": "sandbox_run", "arguments": {"cmd": "sleep 60", "wait": False, "daemon": True}})
+    res = _json.loads(r.body)["result"]["structuredContent"]
+    check(res["daemon"] is True and res["status"] in ("queued", "running") and res["id"], "MCP sandbox_run daemon=true: sofortiges Job-Result mit daemon:true")
+    djid = res["id"]
+    store.jobs[djid].update(status="running", partial="partial-out\n")
+    r = await mcp_req("tools/call", {"name": "sandbox_output", "arguments": {"id": djid, "offset": 8}})
+    res = _json.loads(r.body)["result"]["structuredContent"]
+    check(res["output"] == "out\n" and res["offset"] == 8 and res["total_bytes"] == 12 and res["daemon"] is True, "MCP sandbox_output: Chunk ab offset")
+    r = await mcp_req("tools/call", {"name": "sandbox_output", "arguments": {"id": "fremd-404"}})
+    check(_json.loads(r.body)["result"]["isError"] is True, "MCP sandbox_output: unbekannter Job -> isError")
+    u = J.usage_data()
+    check("/jobs/<id>/output" in _json.dumps(u["endpunkte"]) and "sandbox_output" in _json.dumps(u["mcp"]["tools"]), "usage: Output-Polling + sandbox_output dokumentiert")
+
+    # C: CSP erlaubt data:-Favicon in beiden UIs; relay admin.html hat favicon-link
+    html = open(os.path.join(RP, "relay", "templates", "admin.html"), encoding="utf-8").read()
+    check('rel="icon" href="data:,"' in html, "C: relay admin.html mit data:-Favicon (kein /favicon.ico-Request)")
+    import relay.admin as A2
+    import inspect as _inspect
+    src = _inspect.getsource(A2.admin_page)
+    check("img-src 'self' data:" in src, "C: relay CSP enthaelt img-src 'self' data:")
 
 
 async def main():
@@ -1955,6 +2024,8 @@ async def main():
     r = t44()
     if asyncio.iscoroutine(r): await r
     r = t45()
+    if asyncio.iscoroutine(r): await r
+    r = t46()
     if asyncio.iscoroutine(r): await r
     print("PASS: %d FAIL: %d" % (harness.PASS, harness.FAIL))
     sys.exit(1 if harness.FAIL else 0)

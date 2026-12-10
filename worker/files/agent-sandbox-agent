@@ -62,6 +62,8 @@ METRICS_INTERVAL = 5
 STATE_FILE = os.path.join(os.path.dirname(ENDPOINT_FILE), "agent-state.json")
 HISTORY_OUTMAX = 16 * 1024  # Output-Deckel pro History-Eintrag (vmadmin-Detail)
 CURRENT_JOB = {"jid": None, "proc": None}  # laufender Job fuer killjob (Control-Frame)
+# 63rd round: Daemon-Jobs laufen in eigenen Threads (blockieren die Queue nicht) - hier die Procs fuer killjob
+DAEMONS = {}  # jid -> subprocess.Popen
 # 54th round: Version-Handshake (in jedem Result an den Relay), Heartbeat, Partial
 # 62nd round: Pfad per Env uebersteuerbar (Container-Worker: read-only /etc, Version liegt in /opt/agent)
 VERSION_FILE_AGENT = os.environ.get("AGENT_SANDBOX_VERSION_FILE", "/etc/vmadmin.version")
@@ -198,7 +200,7 @@ class Relay:
         return 0, json.loads(resp.decode("utf-8"))
 
 
-def run_cmd(cmd, jid=None, timeout_s=None, cwd=None, env=None, relay=None):
+def run_cmd(cmd, jid=None, timeout_s=None, cwd=None, env=None, relay=None, daemon=False):
     # 54th round: Job-Spec - timeout_s (1-900, Server validiert; Agent setzt timeout),
     # optional cwd/env, stdout/stderr getrennt; Heartbeat (Lease) + Partial-Results im Lauf.
     tmo = timeout_s if (timeout_s and 1 <= timeout_s <= 900) else CMAX
@@ -214,8 +216,11 @@ def run_cmd(cmd, jid=None, timeout_s=None, cwd=None, env=None, relay=None):
                              cwd=cwd if cwd else None, env=penv)  # timeout(1) erzwingt tmo -> rc 124
         out_path = tf.name
         tf.close()
-        CURRENT_JOB["jid"] = jid
-        CURRENT_JOB["proc"] = p
+        if daemon and jid:
+            DAEMONS[jid] = p  # Daemon-Job: eigener Thread, nicht die Queue-blockierende CURRENT_JOB
+        else:
+            CURRENT_JOB["jid"] = jid
+            CURRENT_JOB["proc"] = p
         hb_stop = {"stop": False}
         hb_thread = None
         part_thread = None
@@ -271,8 +276,11 @@ def run_cmd(cmd, jid=None, timeout_s=None, cwd=None, env=None, relay=None):
                 pass
     finally:
         hb_stop["stop"] = True
-        CURRENT_JOB["jid"] = None
-        CURRENT_JOB["proc"] = None
+        if daemon and jid:
+            DAEMONS.pop(jid, None)
+        else:
+            CURRENT_JOB["jid"] = None
+            CURRENT_JOB["proc"] = None
     return rc, out[:OUTMAX], err[:OUTMAX]
 
 
@@ -290,7 +298,7 @@ def execute(cmd, relay, jid=None, spec=None):
             return (rc if rc else 1), "SEND fehlgeschlagen rc=%d" % rc, ""
         return 0, "SEND id=%s size=%d" % (info["id"], info["size"]), ""
     return run_cmd(cmd, jid, timeout_s=(spec or {}).get("timeout_s"), cwd=(spec or {}).get("cwd"),
-                   env=(spec or {}).get("env"), relay=relay)
+                   env=(spec or {}).get("env"), relay=relay, daemon=bool((spec or {}).get("daemon")))
 
 
 def log_history(entry):
@@ -536,10 +544,13 @@ def handle_control(c, relay):
                 res = {"reboot_in_s": delay_s}
         elif op == "killjob":
             jid = args.get("jid")
-            proc = CURRENT_JOB.get("proc")
-            if jid and CURRENT_JOB.get("jid") == jid and proc is not None and proc.poll() is None:
+            # 63rd round: auch Daemon-Jobs (eigene Threads) muessen per Cancel killbar sein
+            proc = DAEMONS.get(jid) if jid else None
+            if proc is None and jid and CURRENT_JOB.get("jid") == jid:
+                proc = CURRENT_JOB.get("proc")
+            if jid and proc is not None and proc.poll() is None:
                 proc.terminate()  # SIGTERM; run_cmd raeumt auf und postet das Result
-                res = {"jid": jid, "killed": True}
+                res = {"jid": jid, "killed": True, "daemon": jid in DAEMONS}
             else:
                 res = {"jid": jid, "killed": False, "hinweis": "kein laufender Prozess fuer diesen Job"}
         else:
@@ -601,26 +612,8 @@ def _write_state(**kw):
         pass
 
 
-def poll_once(relay):
-    # one cycle: long poll, execution, result; None when idle (no sleep needed)
-    j = relay.next_job()
-    if j is None:
-        _write_state(last_ok=time.time())
-        return None
-    if "control" in j:
-        # 55th round: FALLBACK fuer alte Relays - neue Relays stellen Control-Frames
-        # ausschliesslich ueber /worker/ctrl/next zu (eigene Verbindung, _ctrl_loop)
-        _write_state(last_ok=time.time())
-        handle_control(j["control"], relay)
-        return "ctrl:" + str(j["control"].get("id"))
-    start_ts = time.time()
-    spec = {k: j.get(k) for k in ("timeout_s", "cwd", "env")}
-    try:
-        rc, out, err = execute(j["cmd"], relay, jid=j["id"], spec=spec)
-    except Exception as e:
-        # 46th round: Exception in FETCH/SEND darf den Job nicht ewig 'running' lassen
-        # (result wird immer gepostet; 900-s-Cap greift nur bei run_cmd)
-        rc, out, err = 1, "agent-error: %s" % e, ""
+def _post_and_log(j, relay, rc, out, err, start_ts):
+    # Result posten + Verlauf - gemeinsam von normalem Job und Daemon-Thread (63. Runde)
     relay.post_result(j["id"], out, rc, stderr=err)
     _write_state(last_ok=time.time())
     end_ts = time.time()
@@ -635,10 +628,51 @@ def poll_once(relay):
                      submitter=j.get("submitter"), path=parts[1], rc=rc, out_bytes=len(out))
     else:
         # 51st round: auch die Ausgabe im Verlauf (gedeckelt) fuer die Detailansicht
-        entry = dict(base, ts=end_ts, type="job", id=j["id"],
+        entry = dict(base, ts=end_ts, type="job", id=j["id"], daemon=bool(j.get("daemon")),
                      submitter=j.get("submitter"), cmd=cmd, rc=rc, out_bytes=len(out),
                      output=out[:HISTORY_OUTMAX] + ("\n[gekürzt, voll %d Bytes]" % len(out) if len(out) > HISTORY_OUTMAX else ""))
     log_history(entry)
+
+
+def _daemon_job(j, relay):
+    # 63rd round: Daemon-Job in EIGENEM Thread - poll_once kehrt sofort zurueck (Queue nicht blockiert);
+    # Heartbeat/Partial laufen im run_cmd-Thread weiter (Lease bleibt aktiv), killjob findet den Proc in DAEMONS
+    start_ts = time.time()
+    spec = {k: j.get(k) for k in ("timeout_s", "cwd", "env", "daemon")}
+    try:
+        rc, out, err = execute(j["cmd"], relay, jid=j["id"], spec=spec)
+    except Exception as e:
+        rc, out, err = 1, "agent-error: %s" % e, ""
+    _post_and_log(j, relay, rc, out, err, start_ts)
+
+
+def poll_once(relay):
+    # one cycle: long poll, execution, result; None when idle (no sleep needed)
+    j = relay.next_job()
+    if j is None:
+        _write_state(last_ok=time.time())
+        return None
+    if "control" in j:
+        # 55th round: FALLBACK fuer alte Relays - neue Relays stellen Control-Frames
+        # ausschliesslich ueber /worker/ctrl/next zu (eigene Verbindung, _ctrl_loop)
+        _write_state(last_ok=time.time())
+        handle_control(j["control"], relay)
+        return "ctrl:" + str(j["control"].get("id"))
+    if j.get("daemon"):
+        # 63rd round: Daemon-Job nicht blockierend ausfuehren - Thread kehrt sofort zurueck
+        import threading as _th
+        _th.Thread(target=_daemon_job, args=(j, relay), daemon=True).start()
+        _write_state(last_ok=time.time())
+        return "daemon:" + str(j["id"])
+    start_ts = time.time()
+    spec = {k: j.get(k) for k in ("timeout_s", "cwd", "env")}
+    try:
+        rc, out, err = execute(j["cmd"], relay, jid=j["id"], spec=spec)
+    except Exception as e:
+        # 46th round: Exception in FETCH/SEND darf den Job nicht ewig 'running' lassen
+        # (result wird immer gepostet; 900-s-Cap greift nur bei run_cmd)
+        rc, out, err = 1, "agent-error: %s" % e, ""
+    _post_and_log(j, relay, rc, out, err, start_ts)
     return j["id"]
 
 

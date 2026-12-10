@@ -692,6 +692,62 @@ def t40():
     check('AGENT_SANDBOX_VERSION_FILE' in ag, "agent: VERSION-Datei per Env uebersteuerbar (Container)")
 
 
+def t41():
+    # 63rd round: A) Daemon-Jobs im Agent (poll_once nicht blockierend, DAEMONS, killjob killt Daemon),
+    # B) i18n-Self-Heal nach Update (ensure_lang_files + vm-bootstrap in FILES), C) CSP img-src data:
+    vm_src = open(w2p("vmadmin"), encoding="utf-8").read()
+    check("img-src 'self' data:" in vm_src, "C: vmadmin CSP enthaelt img-src 'self' data: (Favicon)")
+    check("ensure_lang_files" in vm_src and "raw.githubusercontent.com/Ramb0N05/agent-sandbox-relay/worker/lang" in vm_src,
+          "B: vmadmin Self-Heal laedt fehlende lang-Dateien nach Update nach")
+    boot = open(w2p("vm-bootstrap"), encoding="utf-8").read()
+    check("files/vm-bootstrap" in boot and 'install -o root -g root -m 0755 "$D/files_vm-bootstrap"' in boot,
+          "B: vm-bootstrap aktualisiert sich selbst mit (FILES-Liste enthaelt ihn) -> lang/* wird kuenftig installiert")
+    ud = open(w2p("user-data.yaml"), encoding="utf-8").read()
+    check("files/vm-bootstrap" in ud, "B: cloud-init (eingebettetes vm-bootstrap) enthaelt vm-bootstrap in FILES")
+
+    spec = importlib.util.spec_from_loader("ag63", importlib.machinery.SourceFileLoader("ag63", w2p("agent-sandbox-agent")))
+    ag = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ag)
+    check("DAEMONS" in open(w2p("agent-sandbox-agent"), encoding="utf-8").read(), "A: Agent hat DAEMONS-Tracking")
+    check('if j.get("daemon"):' in open(w2p("agent-sandbox-agent"), encoding="utf-8").read() and "_daemon_job" in open(w2p("agent-sandbox-agent"), encoding="utf-8").read(),
+          "A: poll_once startet Daemon-Jobs in eigenem Thread")
+
+    class FR:
+        def __init__(self): self.results = []; self.ctrl = []
+        def next_job(self): return self._j
+        def post_result(self, jid, out, rc, stderr=None): self.results.append((jid, rc, out))
+        def post_ctrl(self, cid, ok, result, error): self.ctrl.append((ok, result))
+        def heartbeat(self, jid): return (200, b"{}")
+        def post_partial(self, jid, out): pass
+    fr = FR()
+    # Daemon-Job: poll_once kehrt sofort zurueck (nicht blockierend), Job landet im Thread
+    fr._j = {"id": "d1", "cmd": "echo daemon-start; sleep 3; echo daemon-end", "daemon": True, "submitter": "s"}
+    t0 = time.time()
+    r = ag.poll_once(fr)
+    check(r == "daemon:d1" and time.time() - t0 < 1.0, "A: poll_once(daemon) blockiert nicht (<1 s) und meldet daemon:<id>")
+    # Queue bleibt frei: naechster Poll liefert sofort den naechsten Job
+    fr._j = {"id": "j2", "cmd": "echo next", "submitter": "s"}
+    r2 = ag.poll_once(fr)
+    check(r2 == "j2" and fr.results and fr.results[0][0] == "j2", "A: Queue nicht blockiert - Folgejob wird sofort bearbeitet")
+    # Daemon-Thread laeuft weiter und postet final
+    for _ in range(60):
+        if any(jid == "d1" for jid, _, _ in fr.results): break
+        time.sleep(0.2)
+    check(any(jid == "d1" and "daemon-end" in out for jid, _, out in fr.results), "A: Daemon-Thread postet finales Result nach Prozessende")
+    check(ag.DAEMONS == {} or "d1" not in ag.DAEMONS, "A: DAEMONS wird nach Ende geraeumt")
+    # killjob killt einen laufenden Daemon
+    import subprocess as sp
+    p = sp.Popen(["sleep", "60"])
+    ag.DAEMONS["dk"] = p
+    ag.handle_control({"id": "c1", "op": "killjob", "args": {"jid": "dk"}}, fr)
+    for _ in range(20):
+        if p.poll() is not None: break
+        time.sleep(0.1)
+    check(fr.ctrl and fr.ctrl[-1][1].get("killed") is True and fr.ctrl[-1][1].get("daemon") is True and p.poll() is not None,
+          "A: killjob terminiert Daemon-Prozess (DAEMONS)")
+    p.wait()
+
+
 async def main():
     import harness
     if not harness.RELAY_OK and "worker" == "relay":
@@ -722,6 +778,8 @@ async def main():
     r = t39()
     if asyncio.iscoroutine(r): await r
     r = t40()
+    if asyncio.iscoroutine(r): await r
+    r = t41()
     if asyncio.iscoroutine(r): await r
     print("PASS: %d FAIL: %d" % (harness.PASS, harness.FAIL))
     sys.exit(1 if harness.FAIL else 0)

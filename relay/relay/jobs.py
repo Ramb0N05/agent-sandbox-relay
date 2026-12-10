@@ -20,6 +20,7 @@ class JobSpec(BaseModel):
     env: dict[str, str] | None = None  # max 32 Eintraege, Werte max 1024 Zeichen (validiert unten)
     delay_s: int | None = Field(default=None, ge=0, le=86400)   # 55th round: verzoegerter Job (ETA = now + delay_s)
     run_at: float | None = None                                  # 55th round: absolute ETA (unix ts)
+    daemon: bool = False                                         # 63rd round: Hintergrund-/Daemon-Job (Worker blockiert die Queue nicht; Output per /jobs/<id>/output + SSE pollen)
 
 
 class Job(JobSpec):
@@ -87,6 +88,7 @@ def submit_job(sub, spec, idem_key=None):
                        "ts": time.time(), "worker_id": w["id"], "worker": w["name"],
                        "submitter_id": sub["id"], "submitter": sub["name"],
                        "timeout_s": spec.timeout_s, "cwd": spec.cwd, "env": spec.env,
+                       "daemon": bool(getattr(spec, "daemon", False)),
                        "attempts": 0, "lease_until": None, "partial": "", "stderr": None}
     if status == "scheduled":
         store.audit("schedule", jid=jid, eta_ts=eta_ts, submitter=sub["name"])
@@ -181,8 +183,10 @@ def cancel_job(jid):
 
 def _job_payload(j):
     # 55th round: Job-Antwort an den Worker um Spec-Felder erweitert (timeout_s, cwd, env)
+    # 63rd round: + daemon (Daemon-Job blockiert die Worker-Queue nicht)
     return {"id": j["id"], "cmd": j["cmd"], "submitter": j.get("submitter"),
-            "timeout_s": j.get("timeout_s"), "cwd": j.get("cwd"), "env": j.get("env")}
+            "timeout_s": j.get("timeout_s"), "cwd": j.get("cwd"), "env": j.get("env"),
+            "daemon": bool(j.get("daemon"))}
 
 
 def _take_queued(worker_id):
@@ -406,8 +410,32 @@ def _job_public(j):
     v["queue_pos"] = queue_position(j)  # 54th round
     if j.get("eta_ts"):
         v["eta_in_s"] = max(0, round(j["eta_ts"] - time.time()))  # 55th round: Countdown
+    v["daemon"] = bool(j.get("daemon"))  # 63rd round
+    v["out_bytes"] = len(j.get("output") or j.get("partial") or "")  # 63rd round
     v.pop("enc", None)
     return v
+
+
+@router.get("/jobs/{jid}/output")
+async def job_output(jid: str, offset: int = 0, request: Request = None, authorization: str | None = Header(None)):
+    # 63rd round: Output-Polling (Submitter, eigene Jobs - auch Daemon-Jobs): liefert den Output
+    # ab Byte-Offset als Chunk (max 1 MiB pro Aufruf), damit Langlaeuferfortschritt pollbar ist.
+    # Quelle: finaler Output, solange laufend der Partial-Puffer. Stream siehe GET /jobs/<id>/events (SSE).
+    _, j = _own_job(request, jid, authorization)
+    try:
+        offset = max(0, min(int(offset), 1024 * 1024 * 1024))
+    except (TypeError, ValueError):
+        offset = 0
+    src = j.get("output")
+    if src is None:
+        src = j.get("partial") or ""
+    if not isinstance(src, str):
+        src = ""
+    total = len(src)
+    chunk = src[offset:offset + 1024 * 1024]
+    return {"id": jid, "status": j["status"], "rc": j.get("rc"), "daemon": bool(j.get("daemon")),
+            "offset": offset, "total_bytes": total, "output": chunk,
+            "more": offset + len(chunk) < total}
 
 
 def own_job(sub, jid):
@@ -499,7 +527,8 @@ def usage_data():
                     "budget_syntax": "b, k|kb, m|mb, g|gb case-insensitiv, ohne Einheit Bytes (wie mem_limit im Compose-File)",
                     "long_poll_s": config.poll_seconds(), "wait_s_max": 300},
         "endpunkte": {
-            "POST /jobs": {"body": {"cmd": "...", "timeout_s": "1-900 optional", "cwd": "optional", "env": {"K": "V", "max 32": "optional"}, "delay_s": "0-86400 optional (geplant: status scheduled + eta_ts/eta_in_s)", "run_at": "unix ts optional (absolute ETA)"}, "header": "Idempotency-Key (optional, Replay -> gleiche id + Idempotency-Replay: true)", "antwort": "202 Accepted + Location: /jobs/<id>; Body {id, status, status_url, cancel_url, events_url} (LRO, 54. Runde)", "aufrufer": "Submit-Token"},
+            "POST /jobs": {"body": {"cmd": "...", "timeout_s": "1-900 optional", "cwd": "optional", "env": {"K": "V", "max 32": "optional"}, "delay_s": "0-86400 optional (geplant: status scheduled + eta_ts/eta_in_s)", "run_at": "unix ts optional (absolute ETA)", "daemon": "bool optional (63. Runde: Hintergrundjob - Worker blockiert die Queue nicht; Output per GET /jobs/<id>/output pollen oder SSE streamen)"}, "header": "Idempotency-Key (optional, Replay -> gleiche id + Idempotency-Replay: true)", "antwort": "202 Accepted + Location: /jobs/<id>; Body {id, status, status_url, cancel_url, events_url} (LRO, 54. Runde)", "aufrufer": "Submit-Token"},
+            "GET /jobs/<id>/output": {"query": "offset=Byte-Offset (default 0)", "antwort": "{id, status, rc, daemon, offset, total_bytes, output (Chunk ab offset, max 1 MiB), more} - Output-Polling, eigene Jobs (63. Runde; Quelle: finaler Output bzw. laufender Partial-Puffer)", "aufrufer": "Submit-Token (nur eigene Jobs)"},
             "POST /jobs/batch": {"body": {"cmds": ["...", "..."]}, "antwort": "202 + {jobs: [...]} (max 50, 54. Runde)", "aufrufer": "Submit-Token"},
             "POST /jobs/<id>/heartbeat": {"antwort": "Lease verlaengern (lease_until = now + TTL); nur laufende eigene Jobs", "aufrufer": "Worker-Token"},
             "GET /jobs/<id>/events": {"antwort": "SSE text/event-stream: event partial/done (54. Runde)", "aufrufer": "Submit-Token (nur eigene Jobs)"},
@@ -551,11 +580,12 @@ def usage_data():
             "transport": "Client sendet Accept: application/json, text/event-stream; Antworten als einzelnes JSON-Dokument; Notifications (z.B. notifications/initialized) -> 202 ohne Body",
             "methoden": "initialize, ping, tools/list, tools/call, notifications/*",
             "tools": {
-                "sandbox_run": {"args": {"cmd": "Shell-Befehl in der VM", "wait": "bool, default true", "timeout_s": "1-300, default 60"}, "rueckgabe": "Job {id, status, rc, output (gedeckelt), worker}"},
+                "sandbox_run": {"args": {"cmd": "Shell-Befehl in der VM", "wait": "bool, default true", "timeout_s": "1-300, default 60", "daemon": "bool, default false (Hintergrundjob; wait wartet dann max timeout_s, Fortschritt per sandbox_output pollen)"}, "rueckgabe": "Job {id, status, rc, output (gedeckelt), worker, daemon}"},
                 "sandbox_job": {"args": {"id": "Job-id"}, "rueckgabe": "Job-Detail (eigene Jobs)"},
                 "sandbox_jobs": {"args": {"limit": "1-100, default 20"}, "rueckgabe": "eigene Jobs neueste zuerst (ohne Output)"},
                 "sandbox_batch": {"args": {"cmds": "[JobSpec...] (max 50)", "wait": "bool, default true", "timeout_s": "1-300, default 60"}, "rueckgabe": "{jobs: [LRO...]} + bei wait: results mit Status/Output (REST POST /jobs/batch)"},
                 "sandbox_wait": {"args": {"id": "Job-id", "timeout_s": "1-300, default 60"}, "rueckgabe": "Job bei done/failed/cancelled, sonst Zwischenstand nach timeout_s (REST GET /jobs/<id>/wait)"},
+                "sandbox_output": {"args": {"id": "Job-id", "offset": "Byte-Offset, default 0"}, "rueckgabe": "Output-Chunk ab offset {offset, total_bytes, output, more, status, rc, daemon} (REST GET /jobs/<id>/output) - Poll-Alternative zum SSE-Stream, auch fuer Daemon-Jobs (63. Runde)"},
                 "sandbox_cancel": {"args": {"id": "Job-id"}, "rueckgabe": "{ok, id, status: cancelled}; laufender Prozess wird auf dem Worker beendet (REST POST /jobs/<id>/cancel)"},
                 "sandbox_usage": {"args": {}, "rueckgabe": "diese Dokumentation (REST GET /usage). SSE GET /jobs/<id>/events hat keine MCP-Entsprechung: tools/call ist in MCP 2025-06-18 strikt Request/Response - Fortschritt per sandbox_wait/sandbox_job abfragen"},
                 "sandbox_upload": {"args": {"data_base64": "...", "name": "optional"}, "rueckgabe": "{id, size, size_enc}"},

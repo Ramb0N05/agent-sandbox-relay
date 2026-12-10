@@ -1182,8 +1182,9 @@ class Handler(BaseHTTPRequestHandler):
     def _admin_page(self):
         nonce = secrets.token_urlsafe(16)
         html = HTML.replace("__NONCE__", nonce)
+        # 63rd round: img-src 'self' data: - sonst blockiert default-src 'none' das data:-Favicon (FaviconLoader-Fehler)
         csp = ("default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'unsafe-inline'; "
-               "connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+               "connect-src 'self'; img-src 'self' data:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'")
         self._send(200, html, "text/html; charset=utf-8", {"Content-Security-Policy": csp})
 
     def _authed(self):
@@ -1499,7 +1500,49 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(500, {"error": str(e)})
 
 
+def ensure_lang_files():
+    # 63rd round: Self-Heal nach einem Update - das in der VM laufende (alte) vm-bootstrap kennt
+    # die lang-Dateien noch nicht (alte FILES-Liste) und installiert sie nicht; nach dem vm-admin-
+    # Neustart kaeme sonst 404 auf /admin/lang/<lang>.json. Fehlende Dateien einmalig aus dem Repo
+    # nachziehen (gleiche Quelle wie vm-bootstrap: raw@worker), best-effort, nie fatal.
+    try:
+        if os.path.exists(os.path.join(LANG_DIR, "de.json")) and os.path.exists(os.path.join(LANG_DIR, "en.json")):
+            return
+    except OSError:
+        pass
+    base = "https://raw.githubusercontent.com/Ramb0N05/agent-sandbox-relay/worker/lang"
+    for lang in ("de", "en"):
+        dst = os.path.join(LANG_DIR, lang + ".json")
+        if os.path.exists(dst):
+            continue
+        r = run(["curl", "-fsSL", "--max-time", "30", "%s/%s.json" % (base, lang)])
+        if r.returncode != 0 or not (r.stdout or "").lstrip().startswith("{"):
+            continue
+        try:
+            write_atomic(dst, r.stdout)  # LANG_DIR worker-writable
+            continue
+        except OSError:
+            pass
+        # LANG_DIR root-owned: per sudo installieren (vm-admin.service erlaubt sudo -n)
+        tmp = "/tmp/vmadmin-lang-%s.json" % lang
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(r.stdout)
+            run(["install", "-o", "root", "-g", "root", "-m", "0644", tmp, dst], sudo=True)
+        except Exception:
+            pass
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def main():
+    try:
+        ensure_lang_files()
+    except Exception:
+        pass  # i18n-Self-Heal darf den Start nie verhindern
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 

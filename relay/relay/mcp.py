@@ -58,8 +58,21 @@ TOOLS = [
                 "job_timeout_s": {"type": "integer", "minimum": 1, "maximum": 900, "description": "Job-Spec timeout_s (Agent setzt timeout, Server validiert 1-900)"},
                 "cwd": {"type": "string", "maxLength": 256},
                 "env": {"type": "object", "additionalProperties": {"type": "string"}, "description": "max 32 Eintraege"},
+                "daemon": {"type": "boolean", "default": False, "description": "Hintergrund-/Daemon-Job: Worker blockiert die Queue nicht; wait wartet dann max timeout_s, Fortschritt danach per sandbox_output pollen (63. Runde)"},
             },
             "required": ["cmd"],
+        },
+    },
+    {
+        "name": "sandbox_output",
+        "description": "Output eines eigenen Jobs ab Byte-Offset pollen (REST GET /jobs/<id>/output) - auch fuer Daemon-Jobs (laufend: Partial-Puffer, fertig: voller Output). SSE-Stream GET /jobs/<id>/events hat keine MCP-Entsprechung (tools/call ist Request/Response) - dies ist die Poll-Alternative.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Byte-Offset im Output"},
+            },
+            "required": ["id"],
         },
     },
     {
@@ -224,7 +237,8 @@ def _cap_output(out):
 
 def _job_view(j, with_output=True):
     v = {"id": j["id"], "cmd": j["cmd"], "status": j["status"], "rc": j.get("rc"),
-         "worker": j.get("worker"), "submitter": j.get("submitter"), "ts": j.get("ts")}
+         "worker": j.get("worker"), "submitter": j.get("submitter"), "ts": j.get("ts"),
+         "daemon": bool(j.get("daemon"))}  # 63rd round
     if with_output:
         v["output"] = _cap_output(j.get("output"))
     return v
@@ -310,10 +324,11 @@ async def _call_tool(sub, name, args):
         wait_s = _arg(args, "timeout_s", int, default=60, lo=1, hi=300)  # wait-Timeout des MCP-Calls
         job_timeout = _arg(args, "job_timeout_s", int, default=None, lo=1, hi=900)  # 54.: Job-Spec timeout_s
         cwd = _arg(args, "cwd", str, default=None, maxlen=256)
+        daemon = _arg(args, "daemon", bool, default=False)  # 63rd round: Daemon-Job (Queue nicht blockiert)
         env = args.get("env")
         if env is not None and not isinstance(env, dict):
             raise _RpcError(-32602, "Invalid params", "env muss Objekt sein")
-        spec = JobSpec(cmd=cmd, timeout_s=job_timeout, cwd=cwd, env=env)
+        spec = JobSpec(cmd=cmd, timeout_s=job_timeout, cwd=cwd, env=env, daemon=daemon)
         try:
             jid, _replayed = jobs_mod.submit_job(sub, spec)
         except (ValueError, LookupError) as e:
@@ -364,6 +379,23 @@ async def _call_tool(sub, name, args):
         if wait:
             res["results"] = [_job_view(jobs_mod.own_job(sub, jid)) for jid in jids]
         return res
+    if name == "sandbox_output":
+        # 63rd round: REST-Aequivalent GET /jobs/<id>/output - Output-Chunk ab Offset (Polling, auch Daemon-Jobs)
+        jid = _arg(args, "id", str, required=True, maxlen=64)
+        offset = _arg(args, "offset", int, default=0, lo=0)
+        try:
+            j = jobs_mod.own_job(sub, jid)
+        except (KeyError, PermissionError):
+            raise _ToolError("Job nicht gefunden oder nicht eigener: %s" % jid)
+        src = j.get("output")
+        if src is None:
+            src = j.get("partial") or ""
+        if not isinstance(src, str):
+            src = ""
+        chunk = src[offset:offset + 1024 * 1024]
+        return {"id": jid, "status": j["status"], "rc": j.get("rc"), "daemon": bool(j.get("daemon")),
+                "offset": offset, "total_bytes": len(src), "output": chunk,
+                "more": offset + len(chunk) < len(src)}
     if name == "sandbox_wait":
         # REST-Aequivalent GET /jobs/<id>/wait
         jid = _arg(args, "id", str, required=True, maxlen=64)

@@ -108,8 +108,13 @@ terminal do not exist in the container variant.
   `sandbox_unit_action`/`sandbox_reboot`). The SSE stream `GET /jobs/{id}/events` has no
   MCP-conformant equivalent (`tools/call` is strictly request/response in MCP 2025-06-18) —
   poll progress with `sandbox_wait`/`sandbox_job`.
-- **Watch jobs**: `GET /jobs/<id>`, `GET /jobs/<id>/wait`, SSE stream `GET /jobs/<id>/events`;
+- **Watch jobs**: `GET /jobs/<id>`, `GET /jobs/<id>/wait`, SSE stream `GET /jobs/<id>/events`,
+  output polling `GET /jobs/<id>/output?offset=` (chunked, incl. running partials);
   admin UI shows per-submitter tabs with start/end/duration and cancel.
+- **Daemon jobs** (`daemon: true` in the job spec, REST + MCP `sandbox_run`): run in the
+  background on the worker — the queue is **not** blocked. Poll their output with
+  `GET /jobs/<id>/output?offset=` (REST) or `sandbox_output` (MCP), stream via SSE
+  `GET /jobs/<id>/events`; cancel via `POST /jobs/<id>/cancel` kills the daemon process.
 - **Files**: `POST /files` / `GET /files/<id>`; in the VM use job cmds `FETCH <id> <path>` /
   `SEND <path>`.
 - **Worker control** (queue-independent): `/worker/processes`, `/worker/processes/<pid>/kill`,

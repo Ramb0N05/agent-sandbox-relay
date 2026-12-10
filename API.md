@@ -16,7 +16,7 @@ Full machine-readable copy of this table: `GET /usage` (any bearer token) or
 | Submit response | `202 Accepted` + `Location: /jobs/<id>` + body `{id, status, status_url, cancel_url, events_url}` (LRO) |
 | Idempotency | Header `Idempotency-Key` on `POST /jobs[/batch]`; replay → same id + `Idempotency-Replay: true` (in-memory, ≤24 h) |
 | Job status values | `queued`, `scheduled` (has `eta_ts`, `eta_in_s`), `running` (has `start_ts`, `lease_until`), `paused`, `done`, `failed` (rc −2 on lease expiry), `cancelled` |
-| Job spec (submit body) | `{cmd, timeout_s? (1–900), cwd?, env? (≤32 entries), delay_s? (0–86400) or run_at? (unix ts)}` |
+| Job spec (submit body) | `{cmd, timeout_s? (1–900), cwd?, env? (≤32 entries), delay_s? (0–86400) or run_at? (unix ts), daemon? (bool)}` — `daemon: true` starts a background/daemon job: the worker runs it in a separate thread and does **not** block the queue; poll output via `GET /jobs/{id}/output` or stream via SSE `GET /jobs/{id}/events` (partial events); cancel via `POST /jobs/{id}/cancel` kills the daemon process |
 | Result body (worker) | `{id, rc, output? (stdout, ≤8 MiB), stderr?, partial?, version}` — `partial: true` appends and keeps the job running |
 | Limits | cmd length, output cap 8 MiB, file raw cap, store caps, budget (env syntax `b/kb/mb/gb`), long-poll seconds — see `GET /usage` |
 
@@ -31,6 +31,7 @@ Full machine-readable copy of this table: `GET /usage` (any bearer token) or
 | POST | `/jobs/{id}/heartbeat` | worker (own, running) | — | `{ok, lease_until}` (extends lease) |
 | GET | `/jobs/{id}` | submitter (own) | — | job incl. `queue_pos`, `start_ts`, `end_ts`, `duration_s`, `eta_in_s` |
 | GET | `/jobs/{id}/wait` | submitter (own) | `?timeout=1..300` | job when done/failed/cancelled or timeout |
+| GET | `/jobs/{id}/output` | submitter (own) | `?offset=` (byte offset, default 0) | `{id, status, rc, daemon, offset, total_bytes, output (chunk ≤1 MiB from offset), more}` — output polling, incl. daemon jobs (running → partial buffer, final → output) |
 | GET | `/jobs/{id}/events` | submitter (own) | — | SSE `text/event-stream`: `event: partial/done` |
 | POST | `/jobs/{id}/cancel` | submitter (own) / admin | — | `{ok, status: "cancelled"}`; running process killed on the worker via control frame |
 
@@ -64,7 +65,7 @@ VM transfer: submit `FETCH <id> <path>` / `SEND <path>` as job cmd; SEND result 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | POST | `/mcp` | submitter type `mcp` | MCP Streamable HTTP 2025-06-18 over JSON-RPC 2.0; `Accept: application/json, text/event-stream`; notifications → 202; `GET/DELETE /mcp` → 405 |
-| methods | `initialize`, `ping`, `tools/list`, `tools/call` | | tools: `sandbox_run` (cmd, wait, timeout_s, job_timeout_s, cwd, env), `sandbox_batch` (cmds ≤50, wait, timeout_s), `sandbox_job`, `sandbox_jobs`, `sandbox_wait` (id, timeout_s), `sandbox_cancel` (id), `sandbox_usage`, `sandbox_upload`, `sandbox_download`, `sandbox_processes`, `sandbox_kill`, `sandbox_sysinfo`, `sandbox_status`, `sandbox_metrics`, `sandbox_units`, `sandbox_unit_status`, `sandbox_unit_action`, `sandbox_reboot` |
+| methods | `initialize`, `ping`, `tools/list`, `tools/call` | | tools: `sandbox_run` (cmd, wait, timeout_s, job_timeout_s, cwd, env, daemon), `sandbox_batch` (cmds ≤50, wait, timeout_s), `sandbox_job`, `sandbox_jobs`, `sandbox_wait` (id, timeout_s), `sandbox_output` (id, offset — output polling incl. daemon jobs), `sandbox_cancel` (id), `sandbox_usage`, `sandbox_upload`, `sandbox_download`, `sandbox_processes`, `sandbox_kill`, `sandbox_sysinfo`, `sandbox_status`, `sandbox_metrics`, `sandbox_units`, `sandbox_unit_status`, `sandbox_unit_action`, `sandbox_reboot` |
 | not mapped | `GET /jobs/{id}/events` (SSE) | — | no MCP-conformant equivalent: `tools/call` is strictly request/response in MCP 2025-06-18 (no streaming inside a tool result); poll progress via `sandbox_wait`/`sandbox_job` instead |
 
 ## Admin (HTTP Basic or mTLS client cert)

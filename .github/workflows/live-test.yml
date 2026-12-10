@@ -57,7 +57,7 @@ jobs:
           MCP='Accept: application/json, text/event-stream'
           INIT=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}')
           echo "$INIT" | python3 -c 'import sys,json;r=json.load(sys.stdin)["result"];assert r["protocolVersion"]=="2025-06-18" and "tools" in r["capabilities"],r'
-          N=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | python3 -c 'import sys,json;t=json.load(sys.stdin)["result"]["tools"];print(len(t));assert len({x["name"] for x in t})==18')
+          N=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | python3 -c 'import sys,json;t=json.load(sys.stdin)["result"]["tools"];print(len(t));assert len({x["name"] for x in t})==19')
           RUN=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sandbox_run","arguments":{"cmd":"echo mcp-live","wait":true,"timeout_s":60}}}')
           echo "$RUN" | python3 -c 'import sys,json;r=json.load(sys.stdin)["result"];assert r["isError"] is False, r;c=r["structuredContent"];assert c["status"]=="done" and c["output"].strip()=="mcp-live", c;print("mcp sandbox_run:",c["status"],c["output"].strip())'
           B=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sandbox_batch","arguments":{"cmds":[{"cmd":"echo b1"},{"cmd":"echo b2"}],"wait":true,"timeout_s":60}}}')
@@ -67,4 +67,14 @@ jobs:
           sleep 2
           CC=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"sandbox_cancel\",\"arguments\":{\"id\":\"$CJID\"}}}")
           echo "$CC" | python3 -c 'import sys,json;c=json.load(sys.stdin)["result"]["structuredContent"];assert c["status"]=="cancelled",c;print("mcp sandbox_cancel: cancelled")'
+          # 3) Daemon-Job live: sandbox_run daemon=true (nicht blockierend) + Output per sandbox_output pollen
+          D=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"sandbox_run","arguments":{"cmd":"echo daemon-live; sleep 2; echo daemon-end","wait":false,"daemon":true}}}')
+          DJID=$(echo "$D" | python3 -c 'import sys,json;c=json.load(sys.stdin)["result"]["structuredContent"];assert c["daemon"] is True,c;print(c["id"])')
+          for i in $(seq 1 30); do
+            O=$(curl -fsS -X POST http://127.0.0.1:18001/mcp -H "Authorization: Bearer $M" -H "$MCP" -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"sandbox_output\",\"arguments\":{\"id\":\"$DJID\",\"offset\":0}}}")
+            ST=$(echo "$O" | python3 -c 'import sys,json;c=json.load(sys.stdin)["result"]["structuredContent"];print(c["status"])')
+            [ "$ST" = "done" ] && break
+            sleep 2
+          done
+          echo "$O" | python3 -c 'import sys,json;c=json.load(sys.stdin)["result"]["structuredContent"];assert c["status"]=="done" and "daemon-end" in c["output"],c;print("mcp daemon job + sandbox_output: done, output vollstaendig")'
           echo "LIVE TEST OK"

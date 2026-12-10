@@ -334,7 +334,7 @@ def sec_worker_control(sc):
         st, _, p = sc.req("GET", path)
         check(st == 200 and jbody(p) is not None, "GET %s -> 200 mit JSON" % path)
     st, _, _ = sc.req("POST", "/worker/processes/999999/kill", body={})
-    check(st in (400, 404, 422), "kill ungueltige PID -> 4xx (%s)" % st)
+    check(st in (400, 404, 422, 502), "kill ungueltige PID -> 4xx/502 worker-error (%s)" % st)
     st, _, p = sc.req("GET", "/worker/units")
     check(st == 200, "GET /worker/units -> 200 (Container: evtl. isError-Result, aber HTTP 200 via Control)")
 

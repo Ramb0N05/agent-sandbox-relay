@@ -1,9 +1,13 @@
-# Live test (62nd round): real Docker containers end-to-end - the relay image (relay/)
-# plus the container worker image (worker/, Arch) on a shared network. A job is
-# submitted via REST and via MCP (POST /mcp) and actually executed by the worker
-# container; results are asserted. Required for releases (release.yml waits for this
-# workflow too). Docker + compose v2 are preinstalled on GitHub-hosted ubuntu runners.
-name: live-test
+# Live test (62nd/64th round): real Docker containers end-to-end - the relay image
+# (relay/) plus the container worker image (worker/, Arch) on a shared network. A job
+# is submitted via REST and via MCP (POST /mcp) and actually executed by the worker
+# container; results are asserted. Finally the comprehensive API suite
+# (tests/api_live_suite.py, MODE=ci) runs against the same containers: security/authz,
+# validation caps, MCP protocol errors, admin CRUD + lockout, file roundtrip and
+# keep-alive performance via relay_agent_client.py. Required for releases (release.yml
+# waits for this workflow too). Docker + compose v2 are preinstalled on GitHub-hosted
+# ubuntu runners.
+name: tests-live
 on:
   push:
   pull_request:
@@ -77,4 +81,9 @@ jobs:
             sleep 2
           done
           echo "$O" | python3 -c 'import sys,json;c=json.load(sys.stdin)["result"]["structuredContent"];assert c["status"]=="done" and "daemon-end" in c["output"],c;print("mcp daemon job + sandbox_output: done, output vollstaendig")'
+          # 4) Comprehensive API suite (64th round): REST+MCP security/validation/admin/files/perf
+          MODE=ci RELAY_BASE_URL=http://127.0.0.1:18001 \
+            RELAY_SUBMIT_TOKEN="$S" RELAY_MCP_TOKEN="$M" RELAY_WORKER_TOKEN="$W" \
+            RELAY_ADMIN_USER=admin RELAY_ADMIN_PW=ci-live-pw \
+            python3 tests/api_live_suite.py
           echo "LIVE TEST OK"

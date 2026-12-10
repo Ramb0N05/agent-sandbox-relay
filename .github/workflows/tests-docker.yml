@@ -3,7 +3,7 @@
 # roundtrip worker->submitter). Docker + compose v2 are preinstalled on
 # GitHub-hosted ubuntu runners (docs.github.com/en/actions/using-github-hosted-runners,
 # actions/runner-images).
-name: docker-test
+name: tests-docker
 on:
   push:
   pull_request:

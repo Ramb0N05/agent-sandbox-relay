@@ -6,8 +6,8 @@ AI disclosure: this project is maintained with an AI assistant (Mistral Vibe); s
 
 [![relay tests](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-relay.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-relay.yml?branch=main)
 [![worker tests](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-worker.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-worker.yml?branch=main)
-[![docker test](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/docker-test.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/docker-test.yml?branch=main)
-[![live test](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/live-test.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/live-test.yml?branch=main)
+[![docker test](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-docker.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-docker.yml?branch=main)
+[![live test](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-live.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-live.yml?branch=main)
 [![relay version](https://img.shields.io/github/v/release/Ramb0N05/agent-sandbox-relay?include_prereleases&filter=relay-v*&label=relay)](https://github.com/Ramb0N05/agent-sandbox-relay/releases)
 [![worker version](https://img.shields.io/github/v/release/Ramb0N05/agent-sandbox-relay?include_prereleases&filter=worker-v*&label=worker)](https://github.com/Ramb0N05/agent-sandbox-relay/releases)
 
@@ -15,7 +15,7 @@ AI disclosure: this project is maintained with an AI assistant (Mistral Vibe); s
 
 - `relay/` — queue service (FastAPI): `agent_sandbox_relay.py`, package `relay/relay/`, `Dockerfile`, `compose.yml`, `lang/` (UI strings de/en). Version file: `relay/relay/VERSION`.
 - `worker/` — worker side: `vm/vm-install.sh` (libvirt VM install/update), `files/` (vm-bootstrap, agent, vmadmin, units), `cloud-init/`, `container/` (Arch Dockerfile + compose for the container worker), `lang/` (vmadmin UI strings de/en). Version file: `worker/VERSION`.
-- `tests/` — self-contained suites (`test_relay.py`, `test_worker.py`, `test_api_live.py`, `harness.py`, `stubs/`), run in CI on every push.
+- `tests/` — self-contained suites (`test_relay.py`, `test_worker.py`, `test_api_live.py`, `api_live_suite.py`, `harness.py`, `stubs/`), run in CI on every push.
 - `API.md` — exact tabular API reference (also shipped in the relay release zip).
 - `relay_agent_client.py` — stdlib-only Python client that exposes the submitter REST API to LLM agents (see "Agent client" below).
 - `AGENTS.md` — operating conventions with stable IDs. `LICENSE` (0BSD), `AI_DISCLOSURE.md`.

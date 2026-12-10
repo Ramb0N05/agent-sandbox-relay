@@ -1,0 +1,36 @@
+# Shell test (65th round): syntax + static analysis for every shell script in the
+# repo (bash -n, then shellcheck -x at warning severity - the scripts must stay
+# shellcheck-clean). vm-bootstrap has no .sh extension and is listed explicitly.
+# shellcheck ships with GitHub-hosted ubuntu runners; apt install is the fallback.
+# Required release gate like the other CI workflows (release.yml waits for it too).
+name: tests-shell
+on:
+  push:
+  pull_request:
+jobs:
+  shell-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ensure shellcheck is available
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y shellcheck
+          fi
+          shellcheck --version | head -2
+      - name: bash -n (syntax) + shellcheck -x on all shell scripts
+        run: |
+          set -e
+          scripts="$(git ls-files '*.sh') worker/files/vm-bootstrap"
+          echo "scripts: $scripts"
+          for f in $scripts; do
+            bash -n "$f" && echo "bash -n OK: $f"
+            shellcheck -x --severity=warning "$f" && echo "shellcheck OK: $f"
+          done
+      - name: every script has a shebang
+        run: |
+          set -e
+          for f in $(git ls-files '*.sh') worker/files/vm-bootstrap; do
+            head -1 "$f" | grep -q '^#!' || { echo "missing shebang: $f"; exit 1; }
+          done
+          echo "shebangs OK"

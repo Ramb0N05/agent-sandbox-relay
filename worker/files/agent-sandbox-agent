@@ -494,8 +494,16 @@ def _unit_action(unit, action):
 
 def handle_control(c, relay):
     # 51st round: Control-Frame aus dem Long-Poll ausfuehren und Ergebnis posten
-    cid, op, args = c.get("id"), c.get("op"), c.get("args") or {}
+    # 65th round: Frame-Extraktion INSIDE des try - ein kaputter Frame (kein Dict,
+    # args kein Dict) darf nie ungefangen bleiben, sondern muss als Error-Frame
+    # an den Relay gemeldet werden (sonst wartet der Relay 30 s ins Leere -> 504)
+    cid = None
     try:
+        if not isinstance(c, dict):
+            raise ValueError("control frame muss ein JSON-Objekt sein: %r" % (c,))
+        cid, op, args = c.get("id"), c.get("op"), c.get("args") or {}
+        if not isinstance(args, dict):
+            raise ValueError("control args muss ein JSON-Objekt sein: %r" % (args,))
         if op == "ps":
             res = _ps_list(args.get("filter") or "")
         elif op == "kill":
@@ -652,6 +660,10 @@ def poll_once(relay):
     # one cycle: long poll, execution, result; None when idle (no sleep needed)
     j = relay.next_job()
     if j is None:
+        _write_state(last_ok=time.time())
+        return None
+    if not isinstance(j, dict):  # 65th round: kaputter Job-Frame -> loggen, Zyklus ueberspringen
+        print("agent-error: job frame ist kein JSON-Objekt: %r" % (j,), file=sys.stderr)
         _write_state(last_ok=time.time())
         return None
     if "control" in j:

@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: install pinned runtime deps (for the real-ASGI test)
-        run: pip install fastapi==0.162.0 uvicorn==0.54.0 pydantic==2.14.2 httpx
+        run: pip install fastapi==0.166.0 uvicorn==0.56.0 pydantic==2.14.4 httpx
       - name: unit tests (stub-harness)
         run: python3 tests/test_relay.py
       - name: real-ASGI smoke test (no stubs)

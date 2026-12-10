@@ -212,7 +212,7 @@ def t27():
     hot1 = next(i for i, l in enumerate(lines) if l.strip().startswith('hot "!!!'))
     prompt = next(i for i, l in enumerate(lines) if 'Weiter? Wort' in l)
     check(vmm < hot1 < prompt, "vm-install.sh: VMM-warn (%d) < hot-banner (%d) < prompt (%d)" % (vmm + 1, hot1 + 1, prompt + 1))
-    check("C_HOT" in inst and "hot()" in inst, "vm-install.sh: C_HOT + hot() vorhanden (53.: npm-WARN-Style)")
+    check("hot()" in inst and "C_HOT" not in inst, "vm-install.sh: hot() vorhanden, toter C_HOT entfernt (65. Runde: shellcheck SC2034)")
 
     # 4) apt-Stil: '>' als Balken-Spitze
     check("█%.0s" in inst and "░" in inst, "vm-install.sh: gauge Block-Zeichen █/░ im Balken (53. Runde, npm/gauge)")
@@ -224,6 +224,16 @@ def t27():
     # 6) nur bei Bedarf laden: genau 2 fetch_one-Aufrufe, kein pauschaler Bulk-Fetch
     calls = [l for l in lines if l.strip().startswith("fetch_one ")]
     check(len(calls) == 2 and "fetch_repo_files" not in inst, "vm-install.sh: genau 2 fetch_one-Aufrufe (user-data, agent; VERSION schreibt der Bootstrap in der VM, 48. Runde)")
+    # 65th round: repo structure = single branch main, worker part in worker/; header comment <= 10 lines
+    check('RAW_BASE="https://raw.githubusercontent.com/Ramb0N05/agent-sandbox-relay/main/worker"' in inst,
+          "vm-install.sh: RAW_BASE-Default auf Branch main + worker/-Unterordner (65. Runde)")
+    hdr = 0
+    for l in inst.split("\n")[1:]:
+        if l.startswith("#"):
+            hdr += 1
+        else:
+            break
+    check(hdr <= 10, "vm-install.sh: einleitender Kommentarblock auf <= 10 Zeilen komprimiert (%d, 65. Runde)" % hdr)
 
     r = subprocess.run(["bash", "-n", w2p("vm-install.sh")], capture_output=True, text=True)
     check(r.returncode == 0, "vm-install.sh: bash -n OK")
@@ -264,7 +274,7 @@ async def t28():
     vfile = os.path.join(RP, "relay", "VERSION") if os.path.exists(os.path.join(RP, "relay", "VERSION")) else None
     check(os.path.exists(vfile), "relay/VERSION existiert")
     v = open(vfile, encoding="ascii").read().strip()
-    check(re.fullmatch(r"\d+\.\d+\.\d+-[A-Za-z0-9.]+", v) is not None, "relay/VERSION im Stil x.y.z-<tag> (40. Runde; aktuell %s)" % v)
+    check(re.fullmatch(r"\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?", v) is not None, "relay/VERSION im Stil x.y.z(-<tag>) (40./65. Runde; aktuell %s)" % v)
     check(config.version() == v, "config.version() liest relay/VERSION")
     fresh()
     st = await A.admin_state(Req("/admin/api/state"), OK_CREDS)
@@ -531,14 +541,15 @@ def t34():
     boot34 = open(w2p("vm-bootstrap"), encoding="utf-8").read()
     check("files/ttyd-worker.service" in boot34 and "cloud-init/sandbox-worker-user-data.yaml" in boot34 and "VERSION" in boot34,
           "vm-bootstrap: laedt ALLE Dateien + user-data + VERSION (komplette Umgebung, 48. Runde)")
-    check("PACKAGES=" in boot34 and "pacman -S --noconfirm --needed $PACKAGES" in boot34, "vm-bootstrap: volle Paketliste als einzige Quelle + pacman")
+    check("PACKAGES=(" in boot34 and 'pacman -S --noconfirm --needed "${PACKAGES[@]}"' in boot34, "vm-bootstrap: volle Paketliste (Array) als einzige Quelle + pacman (65. Runde: shellcheck SC2086)")
     check('cp "$D/VERSION" /etc/vmadmin.version' in boot34, "vm-bootstrap: schreibt /etc/vmadmin.version aus Repo-VERSION")
     spec = importlib.util.spec_from_loader("vm47", importlib.machinery.SourceFileLoader("vm47", w2p("vmadmin")))
     vm = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vm)
     import re as _re
     boot34b = open(w2p("vm-bootstrap"), encoding="utf-8").read()
-    m = _re.search(r'PACKAGES="([^"]+)"', boot34b)
+    m = _re.search(r'PACKAGES=\(([^)]+)\)', boot34b) or _re.search(r'PACKAGES="([^"]+)"', boot34b)
+    check(m is not None, "vm-bootstrap: PACKAGES parst (Array seit 65. Runde wg. shellcheck SC2086)")
     pkgs = m.group(1).split()
     check("inetutils" in pkgs and "ttyd" in pkgs and "curl" in pkgs and "cloud-utils" in pkgs, "vm-bootstrap: PACKAGES parst (inetutils/ttyd/curl/cloud-utils) -> %d Pakete" % len(pkgs))
     check("  - curl" in ud and "  - ca-certificates" in ud, "user-data: nur Bootstrap-Voraussetzungen als packages")
@@ -584,7 +595,7 @@ def t35():
     check(r.returncode == 0, "vm-bootstrap: sh -n OK")
 
     check('MODE="${1:-update}"' in boot and 'case "$MODE" in' in boot, "vm-bootstrap: Modi install/update")
-    check("commits/worker" in boot and "raw.githubusercontent.com/$REPO/$sha" in boot, "vm-bootstrap: branch-HEAD -> sha -> raw@sha (immutable, Quelle 188)")
+    check("commits/main" in boot and "raw.githubusercontent.com/$REPO/$sha" in boot and "main/worker" in boot, "vm-bootstrap: main-HEAD -> sha -> raw@sha (immutable; 65. Runde: Branch main statt worker, Quelle 188)")
     check("systemd-run --on-active=2s systemctl restart vm-admin.service" in boot, "vm-bootstrap update: vm-admin-Restart detached (kein curl 52, Quelle 195)")
     check("systemctl enable --now agent-sandbox-agent.service ttyd-worker.service vm-admin.service" in boot, "vm-bootstrap install: alle Units enable --now")
     check("chown -R worker:worker /home/worker/.config/agent-sandbox" in boot, "vm-bootstrap: CONF_DIR self-heal (config bleibt erhalten)")
@@ -697,7 +708,7 @@ def t41():
     # B) i18n-Self-Heal nach Update (ensure_lang_files + vm-bootstrap in FILES), C) CSP img-src data:
     vm_src = open(w2p("vmadmin"), encoding="utf-8").read()
     check("img-src 'self' data:" in vm_src, "C: vmadmin CSP enthaelt img-src 'self' data: (Favicon)")
-    check("ensure_lang_files" in vm_src and "raw.githubusercontent.com/Ramb0N05/agent-sandbox-relay/worker/lang" in vm_src,
+    check("ensure_lang_files" in vm_src and "raw.githubusercontent.com/Ramb0N05/agent-sandbox-relay/main/worker/lang" in vm_src,
           "B: vmadmin Self-Heal laedt fehlende lang-Dateien nach Update nach")
     boot = open(w2p("vm-bootstrap"), encoding="utf-8").read()
     check("files/vm-bootstrap" in boot and 'install -o root -g root -m 0755 "$D/files_vm-bootstrap"' in boot,
@@ -773,6 +784,22 @@ def t41():
     check(st64 == 204 and connects["n"] == 1, "64. Runde: Relay._request bei conn.sock is None -> reconnect statt AttributeError")
     check('self.conn is None or self.conn.sock is None' in open(w2p("agent-sandbox-agent"), encoding="utf-8").read(),
           "64. Runde: agent-sandbox-agent hat sock-is-None-Reconnect-Check")
+    # 65th round: robustness - kaputte Control-Frames / Job-Frames duerfen nie crashen,
+    # sondern muessen als Error-Frame (ok=false) an den Relay gemeldet werden
+    for bad in [None, "x", [], 42, {"op": "ps"}, {"id": "c", "op": "kill", "args": "x"},
+                {"id": "c", "op": "kill", "args": {"pid": "abc"}}, {"id": "c", "op": "metrics", "args": {"limit": "abc"}},
+                {"id": "c", "op": "unbekannt", "args": {}}]:
+        fr.ctrl.clear()
+        ag.handle_control(bad, fr)
+        check(len(fr.ctrl) == 1, "handle_control(%r) -> genau ein post_ctrl, kein Crash (65. Runde)" % (bad,))
+    fr.ctrl.clear()
+    ag.handle_control({"id": "c9", "op": "kill", "args": {"pid": 999999}}, fr)
+    check(fr.ctrl and fr.ctrl[-1][0] is False, "handle_control kill ungueltige PID -> ok=false Error-Frame (65. Runde)")
+    class FRbad:
+        def next_job(self): return ["not", "a", "dict"]
+        def post_result(self, *a, **k): pass
+        def post_ctrl(self, *a, **k): pass
+    check(ag.poll_once(FRbad()) is None, "poll_once: Job-Frame kein Dict -> None, kein Crash (65. Runde)")
 
 
 async def main():

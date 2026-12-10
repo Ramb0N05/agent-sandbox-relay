@@ -1510,7 +1510,7 @@ def ensure_lang_files():
             return
     except OSError:
         pass
-    base = "https://raw.githubusercontent.com/Ramb0N05/agent-sandbox-relay/worker/lang"
+    base = "https://raw.githubusercontent.com/Ramb0N05/agent-sandbox-relay/main/worker/lang"
     for lang in ("de", "en"):
         dst = os.path.join(LANG_DIR, lang + ".json")
         if os.path.exists(dst):

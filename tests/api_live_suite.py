@@ -486,6 +486,69 @@ def sec_mcp(mc):
     check(b["result"]["isError"] is True, "MCP sandbox_job unbekannt -> isError")
 
 
+def sec_fuzz(sc, mc):
+    # 65th round: robustness - no input may crash the relay; every malformed request
+    # must get a clean 4xx (never 5xx), and the relay must stay alive afterwards
+    J = {"Content-Type": "application/json"}
+    probes = [
+        ("POST", "/jobs", dict(raw_body=b"{kaputt", headers=J)),
+        ("POST", "/jobs", dict(raw_body=b"[1,2]", headers=J)),
+        ("POST", "/jobs", dict(raw_body=b"null", headers=J)),
+        ("POST", "/jobs", dict(raw_body=b"42", headers=J)),
+        ("POST", "/jobs", dict(body={"cmd": 123}, headers=J)),
+        ("POST", "/jobs", dict(body={"cmd": ["echo"]}, headers=J)),
+        ("POST", "/jobs", dict(body={"cmd": "x", "timeout_s": "abc"}, headers=J)),
+        ("POST", "/jobs", dict(body={"cmd": "x", "env": ["a"]}, headers=J)),
+        ("POST", "/jobs", dict(body={"cmd": "x", "env": {"A": None}}, headers=J)),
+        ("POST", "/jobs", dict(body={"cmd": "x" * 200000}, headers=J)),
+        ("POST", "/jobs", dict(body={"cmd": "x", "delay_s": 10**12}, headers=J)),
+        ("POST", "/jobs/batch", dict(body={"cmds": "echo x"}, headers=J)),
+        ("POST", "/jobs/batch", dict(body={"cmds": []}, headers=J)),
+        ("POST", "/jobs/batch", dict(body={"cmds": [None]}, headers=J)),
+        ("POST", "/jobs/batch", dict(body={"cmds": [{"cmd": "x"}] * 1000}, headers=J)),
+        ("GET", "/jobs/%00", {}),
+        ("GET", "/jobs/" + "a" * 5000, {}),
+        ("GET", "/jobs/../admin", {}),
+        ("GET", "/files/..%2F..%2Fetc%2Fpasswd", {}),
+        ("GET", "/files/%FF%FE", {}),
+        ("GET", "/admin/lang/..%2F..%2Frelay%2Fconfig.py.json", {}),
+        ("GET", "/jobs/abc/wait?timeout=abc", {}),
+        ("GET", "/jobs/abc/wait?timeout=-99999", {}),
+        ("GET", "/jobs/abc/output?offset=-5", {}),
+        ("GET", "/jobs/abc/output?offset=abc", {}),
+        ("POST", "/worker/processes/1.5/kill", dict(body={}, headers=J)),
+        ("POST", "/worker/units/..%2F..%2Fetc/start", {}),
+        ("PUT", "/jobs", dict(body={"cmd": "x"}, headers=J)),
+        ("DELETE", "/usage", {}),
+        ("POST", "/files", dict(raw_body=b"", headers={"Content-Type": "application/octet-stream"})),
+    ]
+    if MODE == "ci":
+        probes.append(("POST", "/files", dict(raw_body=b"x" * (9 * 1024 * 1024), headers={"Content-Type": "application/octet-stream"})))
+    if mc is not None:
+        MH = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        probes += [
+            ("POST", "/mcp", dict(raw_body=b"{kaputt", headers=MH)),
+            ("POST", "/mcp", dict(raw_body=b"[1,2]", headers=MH)),
+            ("POST", "/mcp", dict(raw_body=b'"x"', headers=MH)),
+            ("POST", "/mcp", dict(raw_body=b'{"jsonrpc":"2.0","id":1}', headers=MH)),
+            ("POST", "/mcp", dict(raw_body=b'{"jsonrpc":"1.0","id":1,"method":"ping"}', headers=MH)),
+            ("POST", "/mcp", dict(raw_body=b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":"x"}', headers=MH)),
+            ("POST", "/mcp", dict(raw_body=b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"arguments":{}}}', headers=MH)),
+            ("POST", "/mcp", dict(raw_body=b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sandbox_run","arguments":"x"}}', headers=MH)),
+            ("POST", "/mcp", dict(raw_body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sandbox_batch", "arguments": {"cmds": [{"cmd": "x"}] * 500}}}).encode(), headers=MH)),
+            ("GET", "/mcp", {}),
+            ("DELETE", "/mcp", {}),
+        ]
+    bad = []
+    for method, path, kw in probes:
+        st, _, _ = sc.req(method, path, **kw)
+        if st >= 500:
+            bad.append("%s %s -> %s" % (method, path[:40], st))
+    check(not bad, "Fuzz: keine 5xx bei %d Probes (%s)" % (len(probes), "; ".join(bad[:3])))
+    st, _, p = fresh_req("GET", "/healthz")
+    check(st == 200 and jbody(p) == {"ok": True}, "Fuzz: Relay nach %d Probes weiterhin gesund (healthz 200)" % len(probes))
+
+
 def sec_performance():
     # relay_agent_client.py einbinden (Repo-Root) - Performance steht hier im Vordergrund
     sys.path.insert(0, BASE)
@@ -542,6 +605,7 @@ def main():
                            ("worker_control", sec_worker_control, (sc,)),
                            ("admin", sec_admin, ()),
                            ("mcp", sec_mcp, (mc,)),
+                           ("fuzz", sec_fuzz, (sc, mc)),
                            ("performance", sec_performance, ())]:
         try:
             fn(*args)

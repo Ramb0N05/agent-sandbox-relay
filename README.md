@@ -6,8 +6,8 @@ AI disclosure: this project is maintained with an AI assistant (Mistral Vibe); s
 
 [![relay tests](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-relay.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-relay.yml?branch=main)
 [![worker tests](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-worker.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-worker.yml?branch=main)
-[![docker test](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-docker.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-docker.yml?branch=main)
 [![live test](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-live.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-live.yml?branch=main)
+[![shell test](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-shell.yml/badge.svg?branch=main)](https://github.com/Ramb0N05/agent-sandbox-relay/actions/workflows/tests-shell.yml?branch=main)
 [![relay version](https://img.shields.io/github/v/release/Ramb0N05/agent-sandbox-relay?include_prereleases&filter=relay-v*&label=relay)](https://github.com/Ramb0N05/agent-sandbox-relay/releases)
 [![worker version](https://img.shields.io/github/v/release/Ramb0N05/agent-sandbox-relay?include_prereleases&filter=worker-v*&label=worker)](https://github.com/Ramb0N05/agent-sandbox-relay/releases)
 

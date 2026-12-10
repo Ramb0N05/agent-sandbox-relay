@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # vm-bootstrap - einzige Binary, die die sandbox-worker-VM komplett einrichtet UND aktualisiert
 # (48. Runde). cloud-init laedt nur diese Datei und fuehrt `vm-bootstrap install` aus;
 # die vmadmin-API (POST /admin/api/update) ruft `vm-bootstrap update` auf.
@@ -20,18 +20,18 @@ DOMAIN_ARG="${2:-}"
 D="/tmp/vm-bootstrap.d"
 # volle Paketliste der VM-Umgebung (einzige Quelle; user-data installiert nur curl+ca-certificates,
 # damit der Bootstrap selbst laden kann)
-PACKAGES="git curl ca-certificates inetutils jq ttyd lrzsz python3 cloud-utils"
+PACKAGES=(git curl ca-certificates inetutils jq ttyd lrzsz python3 cloud-utils)
 # 63rd round: files/vm-bootstrap selbst in der Liste - sonst aktualisiert sich der Bootstrap beim
 # Update nie (alte FILES-Liste) und installiert neuere Dateien (z.B. lang/*) nicht nach
 FILES="files/agent-sandbox-agent files/vmadmin files/vm-bootstrap files/agent-sandbox-agent.service files/vm-admin.service files/ttyd-worker.service cloud-init/sandbox-worker-user-data.yaml lang/de.json lang/en.json VERSION"
 
-# worker-HEAD -> Commit-SHA (immutable raw-URL)
-sha="$(curl -fsSL "https://api.github.com/repos/$REPO/commits/worker" 2>/dev/null | grep -oE '"sha": *"[0-9a-f]{40}"' | head -1 | grep -oE '[0-9a-f]{40}')" || true
+# main-HEAD -> Commit-SHA (immutable raw-URL)
+sha="$(curl -fsSL "https://api.github.com/repos/$REPO/commits/main" 2>/dev/null | grep -oE '"sha": *"[0-9a-f]{40}"' | head -1 | grep -oE '[0-9a-f]{40}')" || true
 if [ -n "$sha" ]; then
   BASE="https://raw.githubusercontent.com/$REPO/$sha"
 else
-  BASE="https://raw.githubusercontent.com/$REPO/worker"
-  sha="worker(branch)"
+  BASE="https://raw.githubusercontent.com/$REPO/main/worker"
+  sha="main(branch)"
 fi
 echo "vm-bootstrap: base raw@$sha"
 
@@ -59,13 +59,14 @@ install -o root -g root -m 0644 "$D/lang_de.json" /usr/local/share/vmadmin/lang/
 install -o root -g root -m 0644 "$D/lang_en.json" /usr/local/share/vmadmin/lang/en.json
 
 # cloud-init-Extras (wie bei Erstprovision): Pakete, ssh entfernen, serial-getty-Autologin, Aliase
-pacman -S --noconfirm --needed $PACKAGES
+pacman -S --noconfirm --needed "${PACKAGES[@]}"
 systemctl disable --now sshd 2>/dev/null || true
 pacman -Rns --noconfirm openssh 2>/dev/null || true
 rm -f /etc/ssh/ssh_host_*key*
 growpart /dev/vda 3 2>/dev/null || true
 btrfs filesystem resize max / 2>/dev/null || true
 mkdir -p /etc/systemd/system/serial-getty@ttyS0.service.d
+# shellcheck disable=SC2016  # $TERM bleibt absichtlich literal - systemd expandiert es selbst
 printf '[Service]\nExecStart=\nExecStart=-/usr/bin/agetty --noreset --noclear --autologin worker --keep-baud 115200,57600,38400,9600 - $TERM\n' \
   > /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf
 printf 'alias sz=lrzsz-sz\nalias rz=lrzsz-rz\n' > /etc/profile.d/lrzsz-alias.sh

@@ -1,61 +1,13 @@
 #!/bin/bash
-# vm-install.sh - install or update the sandbox-worker VM on the local libvirt host (25th round).
-# Install (VM does not exist): fetches the current worker-branch files from the public
-# GitHub repo into a temporary directory (mktemp -d, removed via trap on exit - only the
-# VM images persist on the host), replaces the user-data placeholders, generates the
-# initial passwords, renders the user-data, builds a NoCloud seed ISO (volid cidata +
-# user-data + meta-data, genisoimage/xorriso) in the temp dir, runs virt-install in a
-# SINGLE phase (--import + seed disk, no --cloud-init) with
-# --events on_reboot=restart,on_poweroff=destroy,on_crash=restart and then WAITS over the
-# serial console until cloud-init finished AND the first power_state reboot happened;
-# only then the initial values are printed (VM fully ready) and the seed disk is detached
-# again (live+config). --domain is optional: without it the endpoint placeholder stays
-# and the relay endpoint is set after the boot via the vmadmin UI (agent reads the
-# endpoint file first).
-# Why no --cloud-init: with --cloud-init virt-install is a TWO-phase install
-# (virtinst install/installer.py: requires_postboot_xml_changes() is True when
-# has_cloudinit(), and _alter_bootconfig sets on_reboot="destroy" on the LIVE initial
-# XML; _create_guest starts the live domain with that initial XML). The power_state
-# reboot then destroyed the VM (observed in the 26th round). Single-phase --import keeps
-# live == persistent == final XML with our --events values (virt-install(1) --events).
-# Readiness wait (install) AND update run EXCLUSIVELY over the vmadmin API in the VM
-# (GET /admin/api/state, POST /admin/api/update with base64 files; Basic admin auth) -
-# NO serial console access at all in this script (31st round): the serial console is a
-# single session and a parallel virt-manager console view breaks console-based access
-# ("Active console session exists for this domain"). NO relay API access either
-# (no POST /jobs, no /files). The VM reaches the public repo itself only via cloud-init;
-# updates ship files base64-encoded to /tmp/vm-update in the VM (temporary) and install
-# them via the API (sudo install, daemon-reload, restarts).
-# Self-update: the script compares its own sha256 with the repo copy
-# ($RAW_BASE/vm/vm-install.sh; raw.githubusercontent.com serves raw file bytes, GitHub REST
-# contents API download_url) and replaces itself by default (opt-out: --no-self-update).
-# Image paths default to the libvirt default pool directory, read at runtime from the
-# libvirt config (virsh pool-dumpxml default -> <target><path>, libvirt formatstorage.html;
-# persistent definition /etc/libvirt/storage/default.xml). The documented standard
-# /var/lib/libvirt/images (virtinst _preferred_default_pool_path) is only the dry-run
-# fallback when no libvirt is reachable.
-# No root and no sudo needed on the host: libvirt access through the daemon socket
-# (libvirt group, Arch Wiki), volume creation through the storage pool API (virtinst
-# build_vol_install with backing_store) and the cloud-init seed ISO in the virtinst user
-# scratchdir when /var/lib/libvirt/boot is not writable (make_scratchdir).
-# Sources: virt-install(1) (--noautoconsole, --console pty,target_type=serial,
-# --events on_poweroff/on_reboot/on_crash), virtinst install/installer.py
-# (requires_postboot_xml_changes/_alter_bootconfig on_reboot=destroy/_create_guest),
-# libvirt formatdomain.html (on_* lifecycle events), cloud-init NoCloud datasource docs
-# (seed ISO: volume label cidata + files user-data and meta-data, genisoimage -output
-# seed.iso -volid cidata -joliet -rock user-data meta-data),
-# virsh(1) (console [--force] [--safe], pool-dumpxml, net-dhcp-leases network [mac],
-# vol-info/vol-delete vol-name-or-key-or-path, domrename requires an inactive domain),
-# libvirt formatstorage.html (pool <target><path>), libvirt vsh-table.c (lease table
-# prints a dividing line after the header - the data row is not line 2), cloud-init CLI
-# reference (status --wait; exit 0 ok, 1 crash, 2 recoverable errors), cloud-init boot
-# stages (status --wait blocks external scripts until done), cloud-init internal files
-# (/var/lib/cloud/instance/boot-finished is the last file cloud-init creates), kernel
-# sysctl docs (/proc/sys/kernel/random/boot_id changes exactly once per boot), cloud-init
-# power_state (once per instance, after all other config modules), agetty(8) --autologin,
-# systemd-run(1) --on-active, mktemp(1), base64(1), sha256sum(1), timeout(1),
-# kernel random(4) (/dev/urandom), GitHub REST contents API (raw download URLs).
-# German output, English comments/variables (PEP 8 convention, 18th round).
+# vm-install.sh - install or update the sandbox-worker VM on the local libvirt host.
+# Usage/docs: README.md (Install, worker VM section). Repo layout: single branch main,
+# worker part in worker/ - files are fetched from raw.githubusercontent.com/.../main/worker.
+# Install: renders the cloud-init user-data, builds a NoCloud seed ISO and runs
+# virt-install single-phase (--import, no --cloud-init: two-phase would destroy the VM
+# on the power_state reboot). Readiness wait and updates run exclusively over the vmadmin
+# API in the VM (no serial console, no relay API); updates ship files base64 to /tmp.
+# Self-update: sha256-compare with the repo copy ($RAW_BASE/vm/vm-install.sh) and replace
+# itself by default (--no-self-update to opt out). No root/sudo needed on the host.
 set -euo pipefail
 # virsh/virt-install output is gettext-translated (libvirt ships .mo catalogs, e.g. de);
 # under a non-C locale "virsh domstate" prints e.g. "laufend" instead of "running" and
@@ -71,7 +23,7 @@ DISK_GB="64"
 MEM_MIB="8192"
 VCPUS="4"
 USER_DATA=""
-RAW_BASE="https://raw.githubusercontent.com/Ramb0N05/agent-sandbox-relay/worker"
+RAW_BASE="https://raw.githubusercontent.com/Ramb0N05/agent-sandbox-relay/main/worker"
 DOMAIN=""
 WORKER_TOKEN=""
 ADMIN_PW=""
@@ -109,11 +61,11 @@ if [ -n "${FORCE_COLOR:-}" ]; then
 fi
 [ "${CI:-}" = "true" ] && TTY=0   # npm: progress nur wenn nicht CI (docs.npmjs.com config "progress")
 if [ "$COLOR" -eq 1 ]; then
-  C_OK=$'\e[32m'; C_WARN=$'\e[33m'; C_ERR=$'\e[31m'; C_PHASE=$'\e[1m'; C_HOT=$'\e[1;31m'; C_OFF=$'\e[0m'
+  C_OFF=$'\e[0m'
   C_HEAD=$'\e[35m'   # npmlog prefixStyle: magenta
   C_LVL_INFO=$'\e[32m'; C_LVL_WARN=$'\e[30;43m'; C_LVL_ERR=$'\e[1;31m'  # warn=black-on-yellow, error=red bold (npmlog addLevel-Styles)
 else
-  C_OK=""; C_WARN=""; C_ERR=""; C_PHASE=""; C_HOT=""; C_OFF=""; C_HEAD=""; C_LVL_INFO=""; C_LVL_WARN=""; C_LVL_ERR=""
+  C_OFF=""; C_HEAD=""; C_LVL_INFO=""; C_LVL_WARN=""; C_LVL_ERR=""
 fi
 # terminal size for the pinned status bar (apt: GetTerminalSize via TIOCGWINSZ on stdout;
 # without a tty apt prints plain lines - we draw no bar at all then)
@@ -287,7 +239,7 @@ vm-install.sh - create or update the sandbox-worker VM (Warten+Update nur über 
                          Konstanten-Fallback und bekommt 401)
   --admin-password PW    vmadmin-Passwort (Installation: sonst wird eines generiert;
                          Update: bleibt unberührt, Hash liegt in der VM)
-  --raw-base URL         Repo-Quelle (Default: raw.githubusercontent.com, Branch worker)
+  --raw-base URL         Repo-Quelle (Default: raw.githubusercontent.com, Branch main)
   --no-self-update       Self-Update abschalten (Standard: AN - vor dem Lauf sha256 des
                          Skripts mit der Repo-Kopie vm/vm-install.sh vergleichen; bei
                          Abweichung die Datei durch die Repo-Version ersetzen, Backup
@@ -411,7 +363,8 @@ check_self_update() {
   fi
   info "Self-Update: Repo-Version abweichend (lokal ${local_sha:0:12}, remote ${remote_sha:0:12})."
   if [ "$SELF_UPDATE" -eq 1 ]; then
-    local bak="$self.bak-$(date +%Y%m%d-%H%M%S)"
+    local bak
+    bak="$self.bak-$(date +%Y%m%d-%H%M%S)"
     cp -a "$self" "$bak" || die "Backup fehlgeschlagen: $bak"
     install -m 0755 "$remote" "$self" || die "Ersetzen von $self fehlgeschlagen (Rechte?)"
     info "Self-Update: $self durch die Repo-Version ersetzt (sha256 ${remote_sha:0:12}..., Backup: $bak) - starte mit Original-Argumenten neu."
@@ -452,7 +405,8 @@ fetch_one() {
   # laedt genau eine Repo-Datei in den Temp-dir (34th round: nur bei Bedarf, nicht pauschal)
   # $1 = Pfad im Repo; Dateiname = Pfad mit / -> _
   local f="$1"
-  local target="$WORKDIR/$(printf '%s' "$f" | tr '/' '_')"
+  local target
+  target="$WORKDIR/$(printf '%s' "$f" | tr '/' '_')"
   subbar 0 "Download: $f"
   curl -fsSL "$RAW_BASE/$f" -o "$target" || die "Download fehlgeschlagen: $RAW_BASE/$f"
   [ -s "$target" ] || die "leere Datei vom Repo: $f"

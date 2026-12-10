@@ -1,5 +1,10 @@
-# Live test (62nd/64th round): real Docker containers end-to-end - the relay image
-# (relay/) plus the container worker image (worker/, Arch) on a shared network. A job
+# Live test (62nd/64th/65th round): real Docker containers end-to-end - the relay image
+# (relay/) plus the container worker image (worker/, Arch) on a shared network. Since the
+# 65th round this workflow also covers the former tests-docker.yml scope: relay image build,
+# compose validation of both stacks (relay/compose.yml + worker/container/compose.yml) and
+# the single-container smoke checks (healthz, 401 without token, admin token creation,
+# worker job pull + result + wait - the last three via the API suite's aux token pair).
+# A job
 # is submitted via REST and via MCP (POST /mcp) and actually executed by the worker
 # container; results are asserted. Finally the comprehensive API suite
 # (tests/api_live_suite.py, MODE=ci) runs against the same containers: security/authz,

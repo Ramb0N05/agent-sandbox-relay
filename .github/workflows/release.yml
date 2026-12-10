@@ -1,13 +1,13 @@
 # Per-part releases, but ONLY when ALL CI workflows (tests-relay, tests-worker,
-# tests-docker, tests-live) are green for the same head SHA on main. Tag relay-v<VERSION> /
-# worker-v<VERSION> from each part's VERSION file; versions containing '-' are
-# marked pre-release. One zip artifact per release: install/run files of the part
+# tests-live, tests-shell) are green for the same head SHA on main. Tag relay-v<VERSION> /
+# worker-v<VERSION> from each part's VERSION file; versions matching 0.* are
+# marked pre-release (65th round, CONV-RELEASE-2). One zip artifact per release: install/run files of the part
 # + README.md, LICENSE, AI_DISCLOSURE.md (+ API.md for relay). No tests, workflows,
 # .gitignore, AGENTS.md in the zips. An identical version overwrites its own tag/release.
 name: release
 on:
   workflow_run:
-    workflows: ["tests-relay", "tests-worker", "tests-docker", "tests-live"]
+    workflows: ["tests-relay", "tests-worker", "tests-live", "tests-shell"]
     types: [completed]
 jobs:
   release:
@@ -30,7 +30,7 @@ jobs:
           sha = os.environ["SHA"]
           token = os.environ["GH_TOKEN"]
           repo = os.environ["GITHUB_REPOSITORY"]
-          workflows = ("tests-relay", "tests-worker", "tests-docker", "tests-live")
+          workflows = ("tests-relay", "tests-worker", "tests-live", "tests-shell")
           deadline = time.time() + 30 * 60
           def runs_for(wf):
               url = (f"https://api.github.com/repos/{repo}/actions/workflows/{wf}.yml/runs"
@@ -67,7 +67,7 @@ jobs:
           zip -q dist/relay-v$RV.zip README.md LICENSE AI_DISCLOSURE.md API.md
           zip -q dist/worker-v$WV.zip README.md LICENSE AI_DISCLOSURE.md
           ls -la dist
-      - name: tag + release per part (same version overwrites; '-' => prerelease)
+      - name: tag + release per part (same version overwrites; 0.* => prerelease)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -106,10 +106,10 @@ jobs:
             if [ "$part" = "relay" ]; then V="$(cat relay/relay/VERSION)"; else V="$(cat worker/VERSION)"; fi
             TAG="$part-v$V"
             PRE=""
-            case "$V" in *-*) PRE="--prerelease" ;; esac
+            case "$V" in 0.*) PRE="--prerelease" ;; esac
             git tag --force "$TAG" HEAD
             push_tag "$TAG"
-            NOTES="auto-release after green CI (tests-relay + tests-worker + tests-docker + tests-live) on main @ ${{ github.event.workflow_run.head_sha }}"
+            NOTES="auto-release after green CI (tests-relay + tests-worker + tests-live + tests-shell) on main @ ${{ github.event.workflow_run.head_sha }}"
             if ! gh release view "$TAG" >/dev/null 2>&1; then
               gh release create "$TAG" $PRE --title "$TAG" --notes "$NOTES" 2>/dev/null || true
             fi

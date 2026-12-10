@@ -746,6 +746,33 @@ def t41():
     check(fr.ctrl and fr.ctrl[-1][1].get("killed") is True and fr.ctrl[-1][1].get("daemon") is True and p.poll() is not None,
           "A: killjob terminiert Daemon-Prozess (DAEMONS)")
     p.wait()
+    # 64th round (Schritt D, reales Relay): keep-alive vom Server geschlossen -> conn.sock
+    # is None; getresponse() wuerde AttributeError statt OSError werfen -> Reconnect-Check
+    r64 = ag.Relay("http://127.0.0.1:9", "tok")
+    class DeadConn:
+        sock = None
+        def request(self, *a, **k): raise AssertionError("request auf toter Verbindung")
+        def getresponse(self): raise AssertionError("getresponse auf toter Verbindung")
+        def close(self): pass
+    r64.conn = DeadConn()
+    connects = {"n": 0}
+    class FakeConn:
+        sock = object()
+        def request(self, *a, **k): pass
+        def getresponse(self):
+            class Resp:
+                status = 204
+                def read(self): return b""
+            return Resp()
+        def close(self): pass
+    def fake_connect():
+        connects["n"] += 1
+        r64.conn = FakeConn()
+    r64._connect = fake_connect
+    st64, _ = r64._request("GET", "/jobs/next")
+    check(st64 == 204 and connects["n"] == 1, "64. Runde: Relay._request bei conn.sock is None -> reconnect statt AttributeError")
+    check('self.conn is None or self.conn.sock is None' in open(w2p("agent-sandbox-agent"), encoding="utf-8").read(),
+          "64. Runde: agent-sandbox-agent hat sock-is-None-Reconnect-Check")
 
 
 async def main():

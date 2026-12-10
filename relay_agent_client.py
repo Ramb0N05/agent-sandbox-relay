@@ -54,7 +54,9 @@ class _Relay:
         return cls(self._host, self._port, timeout=timeout)
 
     def _connection(self, timeout):
-        if self._conn is None:
+        # sock is None: the relay closed the keep-alive connection; getresponse() would
+        # raise AttributeError (not OSError) on the dead socket, so reconnect proactively
+        if self._conn is None or self._conn.sock is None:
             self._conn = self._new_conn(timeout)
         return self._conn
 
@@ -118,7 +120,7 @@ class _Relay:
         Caller must close the response (resp.close()) and call drop_stream() when done."""
         body, hdrs = self._encode(None, None, headers)
         with self._lock:
-            if self._sconn is None:
+            if self._sconn is None or self._sconn.sock is None:
                 self._sconn = self._new_conn(timeout)
             try:
                 self._sconn.request(method, self._norm_path(self._prefix + path), body=body, headers=hdrs)

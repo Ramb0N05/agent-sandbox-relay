@@ -71,7 +71,9 @@ class Client:
             self.conn = http.client.HTTPConnection(HOST, PORT, timeout=45)
 
     def req(self, method, path, body=None, headers=None, raw_body=None):
-        if self.conn is None:
+        # sock is None: server closed the keep-alive connection; getresponse() would
+        # raise AttributeError (not OSError) on the dead socket, so reconnect proactively
+        if self.conn is None or self.conn.sock is None:
             self._connect()
         h = {"Authorization": "Bearer " + self.token} if self.token else {}
         data = raw_body if raw_body is not None else (json.dumps(body).encode() if body is not None else None)
@@ -291,19 +293,22 @@ def sec_jobs(sc, wc):
     sse_ok = False
     try:
         if SCHEME == "https":
-            c = http.client.HTTPSConnection(HOST, PORT, timeout=45, context=CTX)
+            c = http.client.HTTPSConnection(HOST, PORT, timeout=120, context=CTX)
         else:
-            c = http.client.HTTPConnection(HOST, PORT, timeout=45)
+            c = http.client.HTTPConnection(HOST, PORT, timeout=120)
         c.request("GET", PREFIX + "/jobs/%s/events" % sj, headers={"Authorization": "Bearer " + sse_sub.token})
         r = c.getresponse()
         check(r.status == 200 and "text/event-stream" in r.getheader("Content-Type", ""), "SSE /jobs/<id>/events -> 200 text/event-stream")
+        # line-based read (HTTPResponse is line-iterable); keepalives arrive every ~15 s,
+        # so a line always arrives well within the socket timeout; deadline 90 s covers
+        # slow VM pickup over the internet (MODE=real)
         buf = b""
         t0 = time.time()
-        while time.time() - t0 < 40:
-            chunk = r.read1(4096) if hasattr(r, "read1") else r.read(4096)
-            if not chunk:
+        while time.time() - t0 < 90:
+            line = next(r, None)
+            if line is None:
                 break
-            buf += chunk
+            buf += line
             if b"event: done" in buf or b"event: gone" in buf:
                 sse_ok = True
                 break

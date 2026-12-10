@@ -1577,6 +1577,7 @@ async def t41():
         check(r.returncode == 0, "api_live_suite.py: py_compile OK")
         ssrc = open(suite, encoding="utf-8").read()
         check("RELAY_SUBMIT_TOKEN" in ssrc and "MODE" in ssrc and "SUITE RESULT" in ssrc, "api_live_suite.py: env-getrieben (RELAY_*), MODE=ci/real, Exit-Code auf FAIL")
+        check("sock is None" in ssrc, "api_live_suite.py: keep-alive-Reconnect bei geschlossener Server-Verbindung (64. Runde, Schritt D)")
         check(not any(len(t) > 20 and t.startswith("s-") for t in ssrc.replace('"', " ").split()), "api_live_suite.py: kein echter Token im Repo (CONV-GIT-2)")
     check("[CONV-TEST-5]" in ag and "relay_agent_client.py" in ag, "AGENTS.md: CONV-TEST-5 - relay_agent_client.py bei API-Aenderungen pruefen/anpassen (64. Runde)")
     check("test_api_live.py" in wf1 and "pip install fastapi==0.162.0" in wf1, "tests-relay.yml: reale Deps + real-ASGI-Test")
@@ -1594,6 +1595,7 @@ async def t41():
               "relay_agent_client.py: kein echter Token / keine interne URL im Repo (CONV-GIT-2)")
         check("def run(" in src and "def events(" in src and "def usage(" in src and "def vm_put(" in src and "def kill(" in src,
               "relay_agent_client.py: alle Submitter-Features als Funktionen (run/events/usage/vm_put/kill)")
+        check("sock is None" in src, "relay_agent_client.py: keep-alive-Reconnect bei geschlossener Server-Verbindung (64. Runde, Schritt D)")
         r = subprocess.run([sys.executable, "-m", "py_compile", cli], capture_output=True, text=True)
         check(r.returncode == 0, "relay_agent_client.py: py_compile OK")
     check("relay_agent_client.py" in rd, "README: Agent-Client im Layout + eigener Abschnitt")

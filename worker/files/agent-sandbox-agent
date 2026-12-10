@@ -105,7 +105,9 @@ class Relay:
 
     def _request(self, method, path, body=None, headers=None, retry=True):
         # one attempt over the existing connection; reconnect once on a connection error
-        if self.conn is None:
+        # (sock is None: server closed the keep-alive connection - getresponse would raise
+        # AttributeError instead of OSError, so check before sending)
+        if self.conn is None or self.conn.sock is None:
             self._connect()
         h = {"Authorization": "Bearer " + self.token, "User-Agent": "agent-sandbox-agent"}
         if headers:

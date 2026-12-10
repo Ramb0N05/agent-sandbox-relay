@@ -64,23 +64,26 @@ class Client:
         self.conn = None
 
     def _connect(self):
+        # 45 s: GET /jobs/<id>/wait?timeout=30 long-polls server-side up to 30 s
         if SCHEME == "https":
-            self.conn = http.client.HTTPSConnection(HOST, PORT, timeout=30, context=CTX)
+            self.conn = http.client.HTTPSConnection(HOST, PORT, timeout=45, context=CTX)
         else:
-            self.conn = http.client.HTTPConnection(HOST, PORT, timeout=30)
+            self.conn = http.client.HTTPConnection(HOST, PORT, timeout=45)
 
     def req(self, method, path, body=None, headers=None, raw_body=None):
         if self.conn is None:
             self._connect()
         h = {"Authorization": "Bearer " + self.token} if self.token else {}
+        data = raw_body if raw_body is not None else (json.dumps(body).encode() if body is not None else None)
+        if body is not None and raw_body is None and not any(k.lower() == "content-type" for k in (headers or {})):
+            h["Content-Type"] = "application/json"
         if headers:
             h.update(headers)
-        data = raw_body if raw_body is not None else (json.dumps(body).encode() if body is not None else None)
         try:
             self.conn.request(method, PREFIX + path, body=data, headers=h)
             r = self.conn.getresponse()
             payload = r.read()
-            return r.status, dict(r.getheaders()), payload
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, payload
         except (http.client.HTTPException, OSError):
             try:
                 self.conn.close()
@@ -90,15 +93,17 @@ class Client:
             self._connect()
             self.conn.request(method, PREFIX + path, body=data, headers=h)
             r = self.conn.getresponse()
-            return r.status, dict(r.getheaders()), r.read()
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read()
 
 
 def fresh_req(method, path, token="", body=None, raw_body=None, headers=None):
     """one request per fresh connection (cold) - performance comparison"""
     h = {"Authorization": "Bearer " + token} if token else {}
+    data = raw_body if raw_body is not None else (json.dumps(body).encode() if body is not None else None)
+    if body is not None and raw_body is None and not any(k.lower() == "content-type" for k in (headers or {})):
+        h["Content-Type"] = "application/json"
     if headers:
         h.update(headers)
-    data = raw_body if raw_body is not None else (json.dumps(body).encode() if body is not None else None)
     if SCHEME == "https":
         c = http.client.HTTPSConnection(HOST, PORT, timeout=30, context=CTX)
     else:
@@ -106,7 +111,7 @@ def fresh_req(method, path, token="", body=None, raw_body=None, headers=None):
     c.request(method, PREFIX + path, body=data, headers=h)
     r = c.getresponse()
     payload = r.read()
-    st, hd = r.status, dict(r.getheaders())
+    st, hd = r.status, {k.lower(): v for k, v in r.getheaders()}
     c.close()
     return st, hd, payload
 
@@ -183,10 +188,10 @@ def _admin_drop_aux(aux):
 def sec_jobs(sc, wc):
     # submit + LRO + idempotency
     st, hd, p = sc.req("POST", "/jobs", body={"cmd": "echo suite-1"}, headers={"Content-Type": "application/json", "Idempotency-Key": "suite-key-1"})
-    check(st == 202 and hd.get("Location", "").startswith("/jobs/"), "POST /jobs -> 202 + Location")
+    check(st == 202 and hd.get("location", "").startswith("/jobs/"), "POST /jobs -> 202 + Location")
     j1 = jbody(p)["id"]
     st, hd2, p2 = sc.req("POST", "/jobs", body={"cmd": "echo suite-1"}, headers={"Content-Type": "application/json", "Idempotency-Key": "suite-key-1"})
-    check(st == 202 and jbody(p2)["id"] == j1 and hd2.get("Idempotency-Replay") == "true", "Idempotency-Key Replay -> gleiche id + Header")
+    check(st == 202 and jbody(p2)["id"] == j1 and hd2.get("idempotency-replay") == "true", "Idempotency-Key Replay -> gleiche id + Header")
     # invalid specs -> 422
     for bad, name in [({"cmd": "x", "timeout_s": 0}, "timeout_s=0 -> 422"),
                       ({"cmd": "x" * 100001}, "cmd > 100000 -> 422"),
@@ -222,7 +227,6 @@ def sec_jobs(sc, wc):
             check(st2 == 200, "POST /jobs/<id>/result -> 200")
         st, _, p = pc.req("GET", "/jobs/%s/wait?timeout=30" % ids[0])
         check(st == 200 and jbody(p)["status"] == "done", "Result gepostet -> wait liefert done")
-    _admin_drop_aux(aux)
     st, _, p = sc.req("GET", "/jobs/%s/wait?timeout=30" % j1)
     check(st == 200, "GET /jobs/<id>/wait -> 200")
     jw = jbody(p)
@@ -264,14 +268,25 @@ def sec_jobs(sc, wc):
     check(st == 200 and o["status"] in ("running", "queued", "done") and o["daemon"] is True, "Daemon-Output pollbar waehrend Lauf")
     st, _, p = sc.req("POST", "/jobs/%s/cancel" % dj)
     check(st == 200 and jbody(p)["status"] == "cancelled", "Daemon-Job cancel -> cancelled")
-    # SSE: fertiger Job liefert event: done
-    st, _, p = sc.req("POST", "/jobs", body={"cmd": "echo sse-ok"}, headers={"Content-Type": "application/json"})
+    # SSE: fertiger Job liefert event: done (deterministic via aux pair when available,
+    # otherwise the real worker executes it / the wc client drains the queue up to sj)
+    sse_sub = Client(aux["stok"]) if aux else sc
+    st, _, p = sse_sub.req("POST", "/jobs", body={"cmd": "echo sse-ok"}, headers={"Content-Type": "application/json"})
     sj = jbody(p)["id"]
-    if WORKER_TOKEN:
-        st, _, p = wc.req("GET", "/jobs/next")
-        j = jbody(p)
-        if j and j.get("id") == sj:
-            wc.req("POST", "/jobs/%s/result" % sj, body={"id": sj, "rc": 0, "output": "sse-ok\n"}, headers={"Content-Type": "application/json"})
+    pull_w = aux["wtok"] if aux else (WORKER_TOKEN or None)
+    if pull_w:
+        pw2 = Client(pull_w)
+        for _ in range(8):
+            st, _, p = pw2.req("GET", "/jobs/next")
+            if st == 204:
+                break
+            j = jbody(p)
+            if not j:
+                continue
+            pw2.req("POST", "/jobs/%s/result" % j["id"], body={"id": j["id"], "rc": 0, "output": "sse-ok\n"},
+                     headers={"Content-Type": "application/json"})
+            if j.get("id") == sj:
+                break
     # SSE lesen (max 40 s bis event: done oder keepalive)
     sse_ok = False
     try:
@@ -279,7 +294,7 @@ def sec_jobs(sc, wc):
             c = http.client.HTTPSConnection(HOST, PORT, timeout=45, context=CTX)
         else:
             c = http.client.HTTPConnection(HOST, PORT, timeout=45)
-        c.request("GET", PREFIX + "/jobs/%s/events" % sj, headers={"Authorization": "Bearer " + SUBMIT_TOKEN})
+        c.request("GET", PREFIX + "/jobs/%s/events" % sj, headers={"Authorization": "Bearer " + sse_sub.token})
         r = c.getresponse()
         check(r.status == 200 and "text/event-stream" in r.getheader("Content-Type", ""), "SSE /jobs/<id>/events -> 200 text/event-stream")
         buf = b""
@@ -296,6 +311,7 @@ def sec_jobs(sc, wc):
     except Exception:
         pass
     check(sse_ok, "SSE liefert event: done/gone")
+    _admin_drop_aux(aux)
 
 
 def sec_files(sc):
@@ -329,10 +345,10 @@ def sec_admin():
         return
     ac = Client()
     ah = {"Authorization": "Basic " + base64.b64encode((ADMIN_USER + ":" + ADMIN_PW).encode()).decode()}
-    st, _, p = ac.req("GET", "/admin/api/state")
+    st, _, p = ac.req("GET", "/admin/api/state", headers=ah)
     check(st == 200 and "version" in jbody(p), "admin state -> 200 mit version")
-    st, hd, p = ac.req("GET", "/admin")
-    check(st == 200 and "Content-Security-Policy" in hd and "nosniff" in hd.get("X-Content-Type-Options", ""),
+    st, hd, p = ac.req("GET", "/admin", headers=ah)
+    check(st == 200 and "content-security-policy" in hd and "nosniff" in hd.get("x-content-type-options", ""),
           "/admin -> 200 mit CSP + nosniff")
     for path, name in [("/admin/lang/de.json", "lang de"), ("/admin/lang/en.json", "lang en")]:
         st, _, p = ac.req("GET", path)
@@ -361,12 +377,14 @@ def sec_admin():
         check(st == 200, "admin settings POST -> 200")
         if old is not None:
             ac.req("POST", "/admin/api/settings", body={"long_poll_s": old}, headers={**ah, "Content-Type": "application/json"})
-        # Lockout: 6 falsche Logins -> 429 mit Retry-After (nur CI!)
+        # Lockout: nach LOCK_FAILS falschen Logins -> 429 mit Retry-After (nur CI!)
         bad = {"Authorization": "Basic " + base64.b64encode((ADMIN_USER + ":falsch-falsch").encode()).decode()}
-        st = None
-        for _ in range(6):
+        st, hd = None, {}
+        for _ in range(8):
             st, hd, _ = ac.req("GET", "/admin/api/state", headers=bad)
-        check(st == 429 and "Retry-After" in hd, "admin Lockout nach 6 Fehlversuchen -> 429 + Retry-After")
+            if st == 429:
+                break
+        check(st == 429 and "retry-after" in hd, "admin Lockout nach Fehlversuchen -> 429 + Retry-After")
 
 
 def sec_mcp(mc):
@@ -504,6 +522,7 @@ def sec_performance():
 
 
 def main():
+    global FAIL
     if not SUBMIT_TOKEN:
         print("RELAY_SUBMIT_TOKEN fehlt")
         return 2
@@ -511,13 +530,20 @@ def main():
     wc = Client(WORKER_TOKEN) if WORKER_TOKEN else None
     mc = Client(MCP_TOKEN) if MCP_TOKEN else None
     print("MODE=%s BASE=%s" % (MODE, BASE_URL))
-    sec_health_auth(sc, wc, mc)
-    sec_jobs(sc, wc)
-    sec_files(sc)
-    sec_worker_control(sc)
-    sec_admin()
-    sec_mcp(mc)
-    sec_performance()
+    import traceback
+    for name, fn, args in [("health_auth", sec_health_auth, (sc, wc, mc)),
+                           ("jobs", sec_jobs, (sc, wc)),
+                           ("files", sec_files, (sc,)),
+                           ("worker_control", sec_worker_control, (sc,)),
+                           ("admin", sec_admin, ()),
+                           ("mcp", sec_mcp, (mc,)),
+                           ("performance", sec_performance, ())]:
+        try:
+            fn(*args)
+        except Exception:
+            FAIL += 1
+            print("FAIL: section %s raised:" % name)
+            traceback.print_exc()
     print("SUITE RESULT: PASS=%d FAIL=%d SKIP=%d" % (PASS, FAIL, SKIP))
     return 1 if FAIL else 0
 
